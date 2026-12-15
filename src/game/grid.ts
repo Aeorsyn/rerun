@@ -36,12 +36,12 @@ interface MatrixStream {
 const MATRIX_GLYPHS = '0123456789ABCDEFアイウエオカキクケコサシスセソタチツテトナニヌネノΣΔΩλΨ01';
 
 export class SpringGrid {
-  readonly width: number;
-  readonly height: number;
-  readonly cols: number;
-  readonly rows: number;
-  readonly cellW: number;
-  readonly cellH: number;
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  cellW: number;
+  cellH: number;
   private points: GridPoint[];
   private stars: StarMote[];
   private streams: MatrixStream[];
@@ -66,12 +66,21 @@ export class SpringGrid {
     this.cellW = width / cols;
     this.cellH = height / rows;
     this.points = [];
+    this.stars = [];
+    this.streams = [];
+    this.rebuildGeometry();
+  }
 
-    for (let r = 0; r <= rows; r++) {
-      for (let c = 0; c <= cols; c++) {
+  private rebuildGeometry(): void {
+    this.cellW = this.width / this.cols;
+    this.cellH = this.height / this.rows;
+    this.points = [];
+
+    for (let r = 0; r <= this.rows; r++) {
+      for (let c = 0; c <= this.cols; c++) {
         const x = c * this.cellW;
         const y = r * this.cellH;
-        const isBorder = r === 0 || r === rows || c === 0 || c === cols;
+        const isBorder = r === 0 || r === this.rows || c === 0 || c === this.cols;
         this.points.push({
           x,
           y,
@@ -84,12 +93,14 @@ export class SpringGrid {
       }
     }
 
-    // Parallax deep-space motes
+    // Scale deep-space stars & Matrix code streams cleanly with world area
+    const areaRatio = Math.min(4.5, (this.width * this.height) / (2400 * 1500));
+    const starCount = Math.round(150 * areaRatio);
     this.stars = [];
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < starCount; i++) {
       this.stars.push({
-        x: Math.random() * width,
-        y: Math.random() * height,
+        x: Math.random() * this.width,
+        y: Math.random() * this.height,
         depth: 0.16 + Math.random() * 0.44,
         size: 1 + Math.random() * 2.0,
         alpha: 0.14 + Math.random() * 0.3,
@@ -97,13 +108,12 @@ export class SpringGrid {
       });
     }
 
-    // Matrix-style floating code streams in the universe behind the grid
+    const streamCount = Math.min(180, Math.round(68 * Math.sqrt(areaRatio)));
     this.streams = [];
-    const streamCount = 68;
     for (let i = 0; i < streamCount; i++) {
       this.streams.push({
-        x: (i / streamCount) * width + (Math.random() - 0.5) * 32,
-        y: Math.random() * height,
+        x: (i / streamCount) * this.width + (Math.random() - 0.5) * 36,
+        y: Math.random() * this.height,
         speed: 32 + Math.random() * 68,
         depth: 0.22 + Math.random() * 0.38,
         length: 6 + Math.floor(Math.random() * 10),
@@ -111,6 +121,18 @@ export class SpringGrid {
         seed: Math.floor(Math.random() * 9999),
       });
     }
+  }
+
+  /**
+   * Drastically expands the arena lattice while capping node density for silky 60-144 FPS.
+   */
+  expandTo(newWidth: number, newHeight: number): void {
+    this.width = newWidth;
+    this.height = newHeight;
+    // Cap spring lattice at 88x55 nodes so even massive 6000x3750+ arenas run effortlessly
+    this.cols = Math.min(88, Math.max(48, Math.round(newWidth / 58)));
+    this.rows = Math.min(55, Math.max(30, Math.round(newHeight / 58)));
+    this.rebuildGeometry();
   }
 
   reset(): void {

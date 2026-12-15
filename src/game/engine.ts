@@ -24,8 +24,8 @@ import type {
 } from './types';
 import { createDefaultMods, getGunTier, rollMilestonePerks, xpRequiredForLevel } from './weapons';
 
-const WORLD_W = 2400;
-const WORLD_H = 1500;
+const BASE_WORLD_W = 2400;
+const BASE_WORLD_H = 1500;
 const BEST_SCORE_KEY = 'rerun_best_score_v1';
 const PERK_TIMEOUT_SEC = 8.5;
 
@@ -84,6 +84,11 @@ export class RerunEngine {
   private coopMode = false;
   private loadout: LoadoutSelection = loadLoadout();
 
+  // Dynamic expandable arena dimensions (expands drastically at Sector 15, 20, 25...)
+  private worldW = BASE_WORLD_W;
+  private worldH = BASE_WORLD_H;
+  private expansionStage = 0;
+
   private rafId = 0;
   private lastFrameTs = 0;
   private viewW = window.innerWidth;
@@ -91,8 +96,9 @@ export class RerunEngine {
   private dpr = Math.min(window.devicePixelRatio || 1, 2);
 
   // Camera & cinematic time/zoom FX
-  private camX = WORLD_W * 0.5;
-  private camY = WORLD_H * 0.5;
+  private camX = BASE_WORLD_W * 0.5;
+  private camY = BASE_WORLD_H * 0.5;
+  private baseCamZoom = 1;
   private camZoom = 1;
   private camZoomVel = 0;
   private timeScale = 1;
@@ -155,7 +161,7 @@ export class RerunEngine {
     this.ctx = ctx;
     this.onHudUpdate = onHudUpdate;
 
-    this.grid = new SpringGrid(WORLD_W, WORLD_H, 48, 30);
+    this.grid = new SpringGrid(this.worldW, this.worldH, 48, 30);
     this.input = new InputManager(canvas);
     this.sound = new SoundEngine();
 
@@ -221,10 +227,10 @@ export class RerunEngine {
     this.coopMode = coop;
     this.resetWorld(coop);
     this.phase = 'playing';
-    this.grid.applyExplosiveForce(WORLD_W * 0.5, WORLD_H * 0.5, 160, 360);
+    this.grid.applyExplosiveForce(this.worldW * 0.5, this.worldH * 0.5, 160, 360);
     this.shockwaves.push({
-      x: WORLD_W * 0.5,
-      y: WORLD_H * 0.5,
+      x: this.worldW * 0.5,
+      y: this.worldH * 0.5,
       radius: 14,
       maxRadius: 300,
       life: 0.48,
@@ -316,7 +322,15 @@ export class RerunEngine {
 
   private resetWorld(coop: boolean): void {
     resetEnemyIds();
-    this.grid.reset();
+    this.worldW = BASE_WORLD_W;
+    this.worldH = BASE_WORLD_H;
+    this.expansionStage = 0;
+    this.baseCamZoom = 1;
+    if (this.grid.width !== BASE_WORLD_W || this.grid.height !== BASE_WORLD_H) {
+      this.grid.expandTo(BASE_WORLD_W, BASE_WORLD_H);
+    } else {
+      this.grid.reset();
+    }
     this.mods = createDefaultMods();
     this.bullets = [];
     this.enemies = [];
@@ -334,15 +348,18 @@ export class RerunEngine {
 
     if (coop) {
       this.players = [
-        this.createPlayer(1, WORLD_W * 0.5 - 64, WORLD_H * 0.5),
-        this.createPlayer(2, WORLD_W * 0.5 + 64, WORLD_H * 0.5),
+        this.createPlayer(1, this.worldW * 0.5 - 64, this.worldH * 0.5),
+        this.createPlayer(2, this.worldW * 0.5 + 64, this.worldH * 0.5),
       ];
     } else {
-      this.players = [this.createPlayer(1, WORLD_W * 0.5, WORLD_H * 0.5)];
+      this.players = [this.createPlayer(1, this.worldW * 0.5, this.worldH * 0.5)];
     }
 
-    this.camX = WORLD_W * 0.5;
-    this.camY = WORLD_H * 0.5;
+    this.camX = this.worldW * 0.5;
+    this.camY = this.worldH * 0.5;
+    this.campAnchorX = this.worldW * 0.5;
+    this.campAnchorY = this.worldH * 0.5;
+    this.campTimer = 0;
     this.camZoom = 1;
     this.camZoomVel = 0;
     this.timeScale = 1;
@@ -367,6 +384,127 @@ export class RerunEngine {
     this.perkTimer = 0;
     this.levelUpBanner = null;
     this.summary = null;
+  }
+
+  /**
+   * Symmetrically expands the arena outward at Sector 15, 20, 25+ with zero entity teleporting.
+   */
+  private expandArena(newW: number, newH: number, stage: number): void {
+    const dx = (newW - this.worldW) * 0.5;
+    const dy = (newH - this.worldH) * 0.5;
+
+    for (const p of this.players) {
+      p.x += dx;
+      p.y += dy;
+    }
+    for (const e of this.enemies) {
+      e.x += dx;
+      e.y += dy;
+      if (e.trail) {
+        for (const pt of e.trail) {
+          pt.x += dx;
+          pt.y += dy;
+        }
+      }
+    }
+    for (const b of this.bullets) {
+      b.x += dx;
+      b.y += dy;
+      b.prevX += dx;
+      b.prevY += dy;
+      if (b.trail) {
+        for (const pt of b.trail) {
+          pt.x += dx;
+          pt.y += dy;
+        }
+      }
+    }
+    for (const g of this.geoms) {
+      g.x += dx;
+      g.y += dy;
+    }
+    for (const pu of this.powerups) {
+      pu.x += dx;
+      pu.y += dy;
+    }
+    for (const c of this.casings) {
+      c.x += dx;
+      c.y += dy;
+    }
+    for (const pt of this.particles) {
+      pt.x += dx;
+      pt.y += dy;
+    }
+    for (const s of this.shockwaves) {
+      s.x += dx;
+      s.y += dy;
+    }
+    for (const arc of this.arcs) {
+      for (const pt of arc.points) {
+        pt.x += dx;
+        pt.y += dy;
+      }
+    }
+    for (const st of this.streaks) {
+      st.x1 += dx;
+      st.y1 += dy;
+      st.x2 += dx;
+      st.y2 += dy;
+    }
+    for (const r of this.lightRays) {
+      r.x += dx;
+      r.y += dy;
+    }
+    for (const sh of this.shards) {
+      sh.x += dx;
+      sh.y += dy;
+    }
+    for (const ai of this.afterimages) {
+      ai.x += dx;
+      ai.y += dy;
+    }
+    for (const t of this.texts) {
+      t.x += dx;
+      t.y += dy;
+    }
+
+    this.camX += dx;
+    this.camY += dy;
+    this.campAnchorX += dx;
+    this.campAnchorY += dy;
+
+    this.worldW = newW;
+    this.worldH = newH;
+    this.expansionStage = stage;
+    this.baseCamZoom = 1 / Math.min(1.26, 1 + stage * 0.065);
+    this.grid.expandTo(newW, newH);
+
+    // Stomach-dropping breach shockwave + Matrix illumination + camera pullback
+    this.sound.playSmartBomb();
+    this.input.rumble(480, 0.9, 1.0);
+    this.shakeTrauma = 1.0;
+    this.empFlash = 0.55;
+    this.triggerCinematicBeat(0.22, 0.72);
+    this.grid.applyExplosiveForce(this.camX, this.camY, 640, 1000);
+    this.grid.triggerMatrixPulse(this.camX, this.camY);
+    this.spawnLightBurst(this.camX, this.camY, '#38bdf8', 16, 680);
+    this.shockwaves.push({
+      x: this.camX,
+      y: this.camY,
+      radius: 24,
+      maxRadius: 960,
+      life: 0.85,
+      maxLife: 0.85,
+      color: '#38bdf8',
+      lineWidth: 6,
+      chromatic: true,
+    });
+    this.levelUpBanner = {
+      title: `ARENA EXPANSION ${stage} — ${newW}×${newH}`,
+      subtitle: `CONTAINMENT BREACHED • MEGA-SWARMS INBOUND`,
+      timer: 2.1,
+      maxTimer: 2.1,
+    };
   }
 
   private triggerCinematicBeat(slowScale: number, zoomKick: number): void {
@@ -420,11 +558,11 @@ export class RerunEngine {
     this.empFlash = Math.max(0, this.empFlash - rawDt * 2.2);
     this.speedLinesAlpha = Math.max(0, this.speedLinesAlpha - rawDt * 3.0);
 
-    // Smoothly recover timeScale back to 1.0 and spring-damp camera zoom-punch
+    // Smoothly recover timeScale back to 1.0 and spring-damp camera zoom toward baseCamZoom
     this.timeScale += (1 - this.timeScale) * Math.min(1, rawDt * 6.5);
-    const zoomForce = (1 - this.camZoom) * 130;
+    const zoomForce = (this.baseCamZoom - this.camZoom) * 130;
     this.camZoomVel = (this.camZoomVel + zoomForce * rawDt) * Math.pow(0.015, rawDt);
-    this.camZoom = Math.max(0.92, Math.min(1.12, this.camZoom + this.camZoomVel * rawDt));
+    this.camZoom = Math.max(0.72, Math.min(1.12, this.camZoom + this.camZoomVel * rawDt));
 
     const dt = rawDt * this.timeScale;
 
@@ -442,8 +580,8 @@ export class RerunEngine {
       this.titlePulseTimer -= rawDt;
       if (this.titlePulseTimer <= 0) {
         this.titlePulseTimer = 1.35;
-        const rx = WORLD_W * 0.5 + (Math.random() - 0.5) * 680;
-        const ry = WORLD_H * 0.5 + (Math.random() - 0.5) * 420;
+        const rx = this.worldW * 0.5 + (Math.random() - 0.5) * 680;
+        const ry = this.worldH * 0.5 + (Math.random() - 0.5) * 420;
         this.grid.applyExplosiveForce(rx, ry, 115, 260);
         this.shockwaves.push({
           x: rx,
@@ -495,12 +633,23 @@ export class RerunEngine {
     const newSector = 1 + Math.floor(this.survivalTime / 28);
     if (newSector > this.sector) {
       this.sector = newSector;
-      this.levelUpBanner = {
-        title: `SECTOR ${this.sector}`,
-        subtitle: `THREAT ESCALATING`,
-        timer: 1.45,
-        maxTimer: 1.45,
-      };
+      // Drastic Endless Arena Expansion starting at Sector 15, then every +5 Sectors (20, 25, 30...)!
+      if (this.sector >= 15) {
+        const targetStage = 1 + Math.floor((this.sector - 15) / 5);
+        if (targetStage > this.expansionStage) {
+          const nextW = BASE_WORLD_W + targetStage * 1200;
+          const nextH = BASE_WORLD_H + targetStage * 750;
+          this.expandArena(nextW, nextH, targetStage);
+        }
+      }
+      if (!this.levelUpBanner || this.levelUpBanner.timer < 1.5) {
+        this.levelUpBanner = {
+          title: `SECTOR ${this.sector}`,
+          subtitle: `THREAT ESCALATING`,
+          timer: 1.45,
+          maxTimer: 1.45,
+        };
+      }
       this.grid.applyExplosiveForce(this.camX, this.camY, 130, 360);
       this.shockwaves.push({
         x: this.camX,
@@ -706,8 +855,8 @@ export class RerunEngine {
       p.vy += (targetVy - p.vy) * accel;
     }
 
-    p.x = Math.max(p.radius + 8, Math.min(WORLD_W - p.radius - 8, p.x + p.vx * dt));
-    p.y = Math.max(p.radius + 8, Math.min(WORLD_H - p.radius - 8, p.y + p.vy * dt));
+    p.x = Math.max(p.radius + 8, Math.min(this.worldW - p.radius - 8, p.x + p.vx * dt));
+    p.y = Math.max(p.radius + 8, Math.min(this.worldH - p.radius - 8, p.y + p.vy * dt));
 
     const speedMag = Math.hypot(p.vx, p.vy);
     if (speedMag > 25) {
@@ -1013,13 +1162,17 @@ export class RerunEngine {
   }
 
   private campTimer = 0;
-  private campAnchorX = WORLD_W * 0.5;
-  private campAnchorY = WORLD_H * 0.5;
+  private campAnchorX = BASE_WORLD_W * 0.5;
+  private campAnchorY = BASE_WORLD_H * 0.5;
 
   private updateWaveDirector(dt: number): void {
     const threat = endlessThreatScale(this.survivalTime) * (this.coopMode ? 1.25 : 1);
     const lateBoost = Math.max(0, this.sector - 5);
-    const maxEnemies = Math.min(380, Math.floor((this.coopMode ? 42 : 30) + this.survivalTime * 1.15 + lateBoost * 24));
+    const areaScale = (this.worldW * this.worldH) / (BASE_WORLD_W * BASE_WORLD_H);
+    const maxEnemies = Math.min(
+      720,
+      Math.floor(((this.coopMode ? 42 : 30) + this.survivalTime * 1.15 + lateBoost * 24) * Math.min(2.6, Math.sqrt(areaScale)))
+    );
 
     // Anti-camp pressure: if survivor stays in one spot for >3.2s in Sector 3+, spawn flanking hunters!
     if (this.sector >= 3 && this.p1.alive && !this.p1.downed) {
@@ -1028,11 +1181,11 @@ export class RerunEngine {
         this.campTimer += dt;
         if (this.campTimer >= 3.2) {
           this.campTimer = 0;
-          const ringCount = Math.min(8, 3 + Math.floor(this.sector * 0.6));
+          const ringCount = Math.min(10, 3 + Math.floor(this.sector * 0.6));
           for (let i = 0; i < ringCount; i++) {
             const a = (i / ringCount) * Math.PI * 2 + Math.random() * 0.25;
-            const sx = Math.max(60, Math.min(WORLD_W - 60, this.p1.x + Math.cos(a) * 320));
-            const sy = Math.max(60, Math.min(WORLD_H - 60, this.p1.y + Math.sin(a) * 320));
+            const sx = Math.max(60, Math.min(this.worldW - 60, this.p1.x + Math.cos(a) * 320));
+            const sy = Math.max(60, Math.min(this.worldH - 60, this.p1.y + Math.sin(a) * 320));
             const antiKind: EnemyKind = i % 2 === 0 && this.sector >= 5 ? 'stalker' : 'lancer';
             this.enemies.push(createEnemy(antiKind, sx, sy, threat));
           }
@@ -1051,7 +1204,7 @@ export class RerunEngine {
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-      const batch = Math.min(16, 2 + Math.floor(threat * 1.35) + lateBoost);
+      const batch = Math.min(24, 2 + Math.floor(threat * 1.35) + lateBoost + this.expansionStage * 3);
       for (let i = 0; i < batch; i++) {
         const kind = this.pickEnemyKind(this.survivalTime);
         const pos = this.pickSafeSpawnPos(240);
@@ -1061,13 +1214,13 @@ export class RerunEngine {
           this.enemies.push(createEnemy(kind, pos.x, pos.y, threat));
         }
       }
-      this.spawnTimer = Math.max(0.11, 1.25 / Math.pow(threat, 0.78));
+      this.spawnTimer = Math.max(0.08, 1.25 / Math.pow(threat, 0.8));
     }
 
     this.ambushTimer -= dt;
     if (this.ambushTimer <= 0 && this.enemies.length < maxEnemies) {
-      this.ambushTimer = Math.max(7.5, 20 - this.sector * 1.15);
-      const count = Math.min(44, 10 + this.sector * 3);
+      this.ambushTimer = Math.max(6.5, 20 - this.sector * 1.15);
+      const count = Math.min(64, 10 + this.sector * 3 + this.expansionStage * 8);
       const kind: EnemyKind =
         this.sector >= 6 && Math.random() > 0.45
           ? 'stalker'
@@ -1076,37 +1229,40 @@ export class RerunEngine {
             : 'grunt';
       const corners = [
         { x: 90, y: 90 },
-        { x: WORLD_W - 90, y: 90 },
-        { x: 90, y: WORLD_H - 90 },
-        { x: WORLD_W - 90, y: WORLD_H - 90 },
+        { x: this.worldW - 90, y: 90 },
+        { x: 90, y: this.worldH - 90 },
+        { x: this.worldW - 90, y: this.worldH - 90 },
       ];
       for (let i = 0; i < count; i++) {
         const c = corners[i % 4];
-        const ox = (Math.random() - 0.5) * 160;
-        const oy = (Math.random() - 0.5) * 160;
+        const ox = (Math.random() - 0.5) * 180;
+        const oy = (Math.random() - 0.5) * 180;
         this.enemies.push(createEnemy(kind, c.x + ox, c.y + oy, threat));
       }
-      this.pushCallout(this.camX, this.camY - 64, 'PERIMETER SWARM', '#f97316', 13);
+      this.pushCallout(this.camX, this.camY - 64, this.expansionStage > 0 ? 'MEGA-SWARM INBOUND' : 'PERIMETER SWARM', '#f97316', 13);
     }
 
     this.dreadnoughtTimer -= dt;
     if (this.dreadnoughtTimer <= 0) {
-      this.dreadnoughtTimer = Math.max(10, 32 - this.sector * 1.8);
-      const heavyCount = 1 + Math.floor(Math.max(0, this.sector - 5) / 2);
+      this.dreadnoughtTimer = Math.max(8, 32 - this.sector * 1.8);
+      const heavyCount = Math.min(6, 1 + Math.floor(Math.max(0, this.sector - 5) / 2) + this.expansionStage);
       for (let h = 0; h < heavyCount; h++) {
         const pos = this.pickSafeSpawnPos(360);
         const heavyKind: EnemyKind = this.sector >= 4 && (h % 2 === 1 || Math.random() > 0.45) ? 'juggernaut' : 'dreadnought';
         this.enemies.push(createEnemy(heavyKind, pos.x, pos.y, threat));
       }
       if (this.sector >= 2) {
-        const gwPos = this.pickSafeSpawnPos(380);
-        this.enemies.push(createEnemy('gravityWell', gwPos.x, gwPos.y, threat));
+        const gwCount = 1 + Math.min(3, this.expansionStage);
+        for (let g = 0; g < gwCount; g++) {
+          const gwPos = this.pickSafeSpawnPos(380);
+          this.enemies.push(createEnemy('gravityWell', gwPos.x, gwPos.y, threat));
+        }
       }
     }
 
     this.powerupTimer -= dt;
-    if (this.powerupTimer <= 0 && this.powerups.length < 4) {
-      this.powerupTimer = 14 + Math.random() * 8;
+    if (this.powerupTimer <= 0 && this.powerups.length < 4 + this.expansionStage * 2) {
+      this.powerupTimer = Math.max(8, 14 - this.expansionStage * 1.5) + Math.random() * 6;
       const pos = this.pickSafeSpawnPos(180);
       this.spawnPowerup(pos.x, pos.y);
     }
@@ -1159,8 +1315,8 @@ export class RerunEngine {
 
   private pickSafeSpawnPos(minDist: number): { x: number; y: number } {
     for (let attempt = 0; attempt < 12; attempt++) {
-      const x = 70 + Math.random() * (WORLD_W - 140);
-      const y = 70 + Math.random() * (WORLD_H - 140);
+      const x = 70 + Math.random() * (this.worldW - 140);
+      const y = 70 + Math.random() * (this.worldH - 140);
       let ok = true;
       for (const p of this.players) {
         if (Math.hypot(x - p.x, y - p.y) < minDist) {
@@ -1217,10 +1373,10 @@ export class RerunEngine {
       }
 
       let bounced = false;
-      if (b.x < 6 || b.x > WORLD_W - 6) {
+      if (b.x < 6 || b.x > this.worldW - 6) {
         if (b.ricochetLeft > 0) {
           b.vx = -b.vx;
-          b.x = Math.max(6, Math.min(WORLD_W - 6, b.x));
+          b.x = Math.max(6, Math.min(this.worldW - 6, b.x));
           b.angle = Math.atan2(b.vy, b.vx);
           b.ricochetLeft--;
           bounced = true;
@@ -1229,10 +1385,10 @@ export class RerunEngine {
           continue;
         }
       }
-      if (b.y < 6 || b.y > WORLD_H - 6) {
+      if (b.y < 6 || b.y > this.worldH - 6) {
         if (b.ricochetLeft > 0) {
           b.vy = -b.vy;
-          b.y = Math.max(6, Math.min(WORLD_H - 6, b.y));
+          b.y = Math.max(6, Math.min(this.worldH - 6, b.y));
           b.angle = Math.atan2(b.vy, b.vx);
           b.ricochetLeft--;
           bounced = true;
@@ -1574,8 +1730,8 @@ export class RerunEngine {
             e.stateTimer = 2.15;
             // Phase-blink to a flanking position around the target player + fire aimed dart!
             const flankAngle = Math.atan2(e.y - targetP.y, e.x - targetP.x) + (Math.random() > 0.5 ? 1.6 : -1.6);
-            e.x = Math.max(50, Math.min(WORLD_W - 50, targetP.x + Math.cos(flankAngle) * 260));
-            e.y = Math.max(50, Math.min(WORLD_H - 50, targetP.y + Math.sin(flankAngle) * 260));
+            e.x = Math.max(50, Math.min(this.worldW - 50, targetP.x + Math.cos(flankAngle) * 260));
+            e.y = Math.max(50, Math.min(this.worldH - 50, targetP.y + Math.sin(flankAngle) * 260));
             this.shockwaves.push({
               x: e.x,
               y: e.y,
@@ -1607,13 +1763,13 @@ export class RerunEngine {
       if (e.kind !== 'snakeBody') {
         e.x += e.vx * dt;
         e.y += e.vy * dt;
-        if (e.x < e.radius + 6 || e.x > WORLD_W - e.radius - 6) {
+        if (e.x < e.radius + 6 || e.x > this.worldW - e.radius - 6) {
           e.vx = -e.vx;
-          e.x = Math.max(e.radius + 6, Math.min(WORLD_W - e.radius - 6, e.x));
+          e.x = Math.max(e.radius + 6, Math.min(this.worldW - e.radius - 6, e.x));
         }
-        if (e.y < e.radius + 6 || e.y > WORLD_H - e.radius - 6) {
+        if (e.y < e.radius + 6 || e.y > this.worldH - e.radius - 6) {
           e.vy = -e.vy;
-          e.y = Math.max(e.radius + 6, Math.min(WORLD_H - e.radius - 6, e.y));
+          e.y = Math.max(e.radius + 6, Math.min(this.worldH - e.radius - 6, e.y));
         }
       }
 
@@ -2154,17 +2310,18 @@ export class RerunEngine {
     this.camY += (targetY - this.camY) * smooth;
 
     const margin = 120;
-    const halfW = this.viewW * 0.5;
-    const halfH = this.viewH * 0.5;
-    if (WORLD_W > this.viewW) {
-      this.camX = Math.max(halfW - margin, Math.min(WORLD_W - halfW + margin, this.camX));
+    const invZoom = 1 / Math.max(0.65, this.camZoom);
+    const halfW = this.viewW * 0.5 * invZoom;
+    const halfH = this.viewH * 0.5 * invZoom;
+    if (this.worldW > halfW * 2) {
+      this.camX = Math.max(halfW - margin, Math.min(this.worldW - halfW + margin, this.camX));
     } else {
-      this.camX = WORLD_W * 0.5;
+      this.camX = this.worldW * 0.5;
     }
-    if (WORLD_H > this.viewH) {
-      this.camY = Math.max(halfH - margin, Math.min(WORLD_H - halfH + margin, this.camY));
+    if (this.worldH > halfH * 2) {
+      this.camY = Math.max(halfH - margin, Math.min(this.worldH - halfH + margin, this.camY));
     } else {
-      this.camY = WORLD_H * 0.5;
+      this.camY = this.worldH * 0.5;
     }
 
     this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 1.9);
@@ -2224,10 +2381,11 @@ export class RerunEngine {
     }
     ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
 
-    const viewLeft = this.camX - this.viewW * 0.5 - 80;
-    const viewTop = this.camY - this.viewH * 0.5 - 80;
-    const viewRight = this.camX + this.viewW * 0.5 + 80;
-    const viewBottom = this.camY + this.viewH * 0.5 + 80;
+    const invZoom = 1 / Math.max(0.65, this.camZoom);
+    const viewLeft = this.camX - this.viewW * 0.5 * invZoom - 100;
+    const viewTop = this.camY - this.viewH * 0.5 * invZoom - 100;
+    const viewRight = this.camX + this.viewW * 0.5 * invZoom + 100;
+    const viewBottom = this.camY + this.viewH * 0.5 * invZoom + 100;
 
     // 1. Tactical Carbon-Plate Floor + Parallax Depth + Additive Warping Grid
     const sectorHue = (198 + (this.sector - 1) * 22) % 360;
@@ -2621,11 +2779,79 @@ export class RerunEngine {
     }
 
     if (this.phase === 'playing') {
+      this.renderRadarMinimap(ctx);
       if (!this.lastUsingStickAim && !this.input.isTouchDevice && !this.input.autoAim) {
         this.renderTacticalReticle(ctx);
       }
       this.input.renderTouchSticks(ctx);
     }
+
+    ctx.restore();
+  }
+
+  private renderRadarMinimap(ctx: CanvasRenderingContext2D): void {
+    const mapW = 148;
+    const mapH = Math.round(mapW * (this.worldH / this.worldW));
+    const padX = 18;
+    const padY = this.viewH - mapH - 22;
+    const sx = mapW / this.worldW;
+    const sy = mapH / this.worldH;
+
+    ctx.save();
+    ctx.translate(padX, padY);
+
+    // Translucent tactical radar backing
+    ctx.fillStyle = 'rgba(6, 11, 20, 0.62)';
+    ctx.strokeStyle = this.expansionStage > 0 ? 'rgba(56, 189, 248, 0.65)' : 'rgba(148, 179, 214, 0.28)';
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(0, 0, mapW, mapH);
+    ctx.strokeRect(0, 0, mapW, mapH);
+
+    // Current camera viewport box
+    const invZoom = 1 / Math.max(0.65, this.camZoom);
+    const vw = this.viewW * invZoom * sx;
+    const vh = this.viewH * invZoom * sy;
+    const vx = Math.max(0, Math.min(mapW - vw, this.camX * sx - vw * 0.5));
+    const vy = Math.max(0, Math.min(mapH - vh, this.camY * sy - vh * 0.5));
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(vx, vy, vw, vh);
+
+    // Enemies (regular red dots, boss/heavies bright pink-white pings)
+    for (const e of this.enemies) {
+      if (e.kind === 'snakeBody') continue;
+      const ex = e.x * sx;
+      const ey = e.y * sy;
+      const isBoss = e.kind === 'juggernaut' || e.kind === 'dreadnought' || e.kind === 'gravityWell';
+      ctx.fillStyle = isBoss ? '#ff2e63' : 'rgba(251, 113, 133, 0.72)';
+      const sz = isBoss ? 3.2 : 1.7;
+      ctx.fillRect(ex - sz * 0.5, ey - sz * 0.5, sz, sz);
+    }
+
+    // Powerups (bright emerald/gold pings)
+    ctx.fillStyle = '#22c55e';
+    for (const pu of this.powerups) {
+      ctx.fillRect(pu.x * sx - 1.8, pu.y * sy - 1.8, 3.6, 3.6);
+    }
+
+    // Survivors
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      ctx.fillStyle = p.playerIndex === 2 ? '#f97316' : '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(p.x * sx, p.y * sy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Arena size & expansion stage label
+    ctx.fillStyle = this.expansionStage > 0 ? '#38bdf8' : 'rgba(148, 163, 184, 0.75)';
+    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    const label =
+      this.expansionStage > 0
+        ? `ARENA +${this.expansionStage} (${this.worldW}×${this.worldH})`
+        : `ARENA ${this.worldW}×${this.worldH}`;
+    ctx.fillText(label, 0, mapH + 12);
 
     ctx.restore();
   }
