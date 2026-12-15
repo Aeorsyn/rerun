@@ -340,6 +340,8 @@ export class RerunEngine {
       alive: true,
       downed: false,
       reviveProgress: 0,
+      cape: Array.from({ length: 8 }, (_, i) => ({ x: x - i * 4, y })),
+      bankAngle: 0,
     };
   }
 
@@ -419,6 +421,12 @@ export class RerunEngine {
     for (const p of this.players) {
       p.x += dx;
       p.y += dy;
+      if (p.cape) {
+        for (const pt of p.cape) {
+          pt.x += dx;
+          pt.y += dy;
+        }
+      }
     }
     for (const e of this.enemies) {
       e.x += dx;
@@ -892,6 +900,37 @@ export class RerunEngine {
 
     p.x = Math.max(p.radius + 8, Math.min(this.worldW - p.radius - 8, p.x + p.vx * dt));
     p.y = Math.max(p.radius + 8, Math.min(this.worldH - p.radius - 8, p.y + p.vy * dt));
+
+    // Lateral velocity banking lean (exosuit physically leans into strafes!)
+    const rightX = -Math.sin(p.aimAngle);
+    const rightY = Math.cos(p.aimAngle);
+    const lateralSpeed = (p.vx * rightX + p.vy * rightY) / 360;
+    const targetBank = Math.max(-0.26, Math.min(0.26, lateralSpeed * 0.22));
+    p.bankAngle = (p.bankAngle ?? 0) + (targetBank - (p.bankAngle ?? 0)) * Math.min(1, dt * 14);
+
+    // Flowing holographic cyber-cape physics
+    if (p.cape && p.cape.length > 0) {
+      const anchorX = p.x - Math.cos(p.aimAngle) * 10;
+      const anchorY = p.y - Math.sin(p.aimAngle) * 10;
+      p.cape[0].x = anchorX;
+      p.cape[0].y = anchorY;
+      const segLen = 5.5;
+      const flutter = Math.sin(this.survivalTime * 11 + p.playerIndex * 2) * 0.9;
+      for (let i = 1; i < p.cape.length; i++) {
+        const prev = p.cape[i - 1];
+        const cur = p.cape[i];
+        // Slight backward billow even when hovering
+        cur.x += (-Math.cos(p.aimAngle) * 55 + rightX * flutter * 22 * (i / p.cape.length)) * dt;
+        cur.y += (-Math.sin(p.aimAngle) * 55 + rightY * flutter * 22 * (i / p.cape.length)) * dt;
+        const dx = cur.x - prev.x;
+        const dy = cur.y - prev.y;
+        const d = Math.hypot(dx, dy) || 0.001;
+        if (d > segLen) {
+          cur.x = prev.x + (dx / d) * segLen;
+          cur.y = prev.y + (dy / d) * segLen;
+        }
+      }
+    }
 
     const speedMag = Math.hypot(p.vx, p.vy);
     if (speedMag > 25) {
@@ -2995,18 +3034,67 @@ export class RerunEngine {
 
   private renderSurvivor(ctx: CanvasRenderingContext2D, p: Player): void {
     const tier = getGunTier(p.gunLevel);
-    const accent = p.playerIndex === 2 ? '#f97316' : `hsl(${tier.accentHue}, 100%, 62%)`;
+    const accent = p.playerIndex === 2 ? '#f97316' : `hsl(${tier.accentHue}, 100%, 64%)`;
     const trailColor = this.getPlayerTrailColor(p);
+    const speedMag = Math.hypot(p.vx, p.vy);
+    const isOverclock = p.overclockTimer > 0;
+    const visorColor = isOverclock ? '#f97316' : trailColor;
 
-    // Subtle laser sightline
+    // 1. Diegetic Holographic Stance Ring & Aim Chevron on the Arena Floor
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = p.playerIndex === 2 ? 'rgba(249, 115, 22, 0.28)' : 'rgba(56, 189, 248, 0.26)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 21, p.aimAngle - 0.85, p.aimAngle + 0.85);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 21, p.aimAngle + Math.PI - 0.45, p.aimAngle + Math.PI + 0.45);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Flowing Holographic Cyber-Energy Cape / Scarf (whips behind the exosuit!)
+    if (p.cape && p.cape.length > 1) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Soft outer energy scarf glow
+      for (let i = 0; i < p.cape.length - 1; i++) {
+        const a = p.cape[i];
+        const b = p.cape[i + 1];
+        const frac = 1 - i / p.cape.length;
+        ctx.strokeStyle = trailColor;
+        ctx.globalAlpha = frac * 0.38;
+        ctx.lineWidth = 12 * frac + 2;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+
+        // Crisp white-neon inner silk ribbon
+        ctx.strokeStyle = i < 2 ? '#ffffff' : trailColor;
+        ctx.globalAlpha = frac * 0.78;
+        ctx.lineWidth = 4.2 * frac + 0.8;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Subtle Tactical Laser Sightline
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const lx1 = p.x + Math.cos(p.aimAngle) * 24;
-    const ly1 = p.y + Math.sin(p.aimAngle) * 24;
-    const lx2 = p.x + Math.cos(p.aimAngle) * 210;
-    const ly2 = p.y + Math.sin(p.aimAngle) * 210;
+    const lx1 = p.x + Math.cos(p.aimAngle) * 26;
+    const ly1 = p.y + Math.sin(p.aimAngle) * 26;
+    const lx2 = p.x + Math.cos(p.aimAngle) * 225;
+    const ly2 = p.y + Math.sin(p.aimAngle) * 225;
     const lgrad = ctx.createLinearGradient(lx1, ly1, lx2, ly2);
-    lgrad.addColorStop(0, p.playerIndex === 2 ? 'rgba(249, 115, 22, 0.34)' : `hsla(${tier.accentHue}, 100%, 68%, 0.34)`);
+    lgrad.addColorStop(0, p.playerIndex === 2 ? 'rgba(249, 115, 22, 0.36)' : `hsla(${tier.accentHue}, 100%, 68%, 0.36)`);
     lgrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.strokeStyle = lgrad;
     ctx.lineWidth = 1.5;
@@ -3016,7 +3104,7 @@ export class RerunEngine {
     ctx.stroke();
     ctx.restore();
 
-    // Unlockable Armory Halo FX (P1 or both!)
+    // 4. Unlockable Armory Halo FX
     if (this.loadout.halo !== 'none') {
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -3025,12 +3113,12 @@ export class RerunEngine {
       ctx.lineWidth = 1.6;
       if (this.loadout.halo === 'crown') {
         ctx.rotate(this.survivalTime * 2.1);
-        ctx.globalAlpha = 0.65;
+        ctx.globalAlpha = 0.68;
         ctx.beginPath();
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * Math.PI * 2;
-          const rx = Math.cos(a) * 26;
-          const ry = Math.sin(a) * 26;
+          const rx = Math.cos(a) * 29;
+          const ry = Math.sin(a) * 29;
           if (i === 0) ctx.moveTo(rx, ry);
           else ctx.lineTo(rx, ry);
         }
@@ -3038,132 +3126,342 @@ export class RerunEngine {
         ctx.stroke();
       } else if (this.loadout.halo === 'glyphs') {
         ctx.rotate(this.survivalTime * 2.4);
-        ctx.globalAlpha = 0.65;
+        ctx.globalAlpha = 0.68;
         ctx.beginPath();
-        ctx.arc(0, 0, 27, 0, Math.PI * 0.65);
+        ctx.arc(0, 0, 30, 0, Math.PI * 0.65);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(0, 0, 27, Math.PI, Math.PI * 1.65);
+        ctx.arc(0, 0, 30, Math.PI, Math.PI * 1.65);
         ctx.stroke();
         ctx.rotate(-this.survivalTime * 4.8);
         ctx.strokeStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(0, 0, 32, 0, Math.PI * 0.45);
+        ctx.arc(0, 0, 35, 0, Math.PI * 0.45);
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    // Orbital Sentinel Drones
+    // 5. Upgraded Orbital Cyber-Bit Sentinel Drones
     const totalDrones = tier.orbitalDrones + (p.bonusDroneTimer > 0 ? 2 : 0);
     for (let i = 0; i < totalDrones; i++) {
       const a = this.droneOrbitAngle + (i / totalDrones) * Math.PI * 2;
-      const dx = p.x + Math.cos(a) * 52;
-      const dy = p.y + Math.sin(a) * 52;
+      const dx = p.x + Math.cos(a) * 54;
+      const dy = p.y + Math.sin(a) * 54;
       ctx.save();
       ctx.translate(dx, dy);
-      ctx.rotate(a * 2);
+      ctx.rotate(a + Math.PI * 0.5);
+      ctx.fillStyle = '#070d18';
       ctx.strokeStyle = accent;
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
       ctx.lineWidth = 2;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 12;
       ctx.beginPath();
-      ctx.moveTo(0, -8);
-      ctx.lineTo(8, 0);
-      ctx.lineTo(0, 8);
-      ctx.lineTo(-8, 0);
+      ctx.moveTo(10, 0);
+      ctx.lineTo(-7, -7);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-7, 7);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(1, 0, 2.2, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
+    // 6. Main Cyber-Exosuit Vanguard Chassis
     ctx.save();
     ctx.translate(p.x, p.y);
     if (p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0) {
       ctx.globalAlpha = 0.45;
     }
 
+    // Faceted Hexagonal Aegis Energy Shield
     if (p.shield > 0) {
       ctx.save();
+      ctx.rotate(this.survivalTime * 0.7);
+      const sr = p.radius + 14;
       ctx.strokeStyle = p.playerIndex === 2 ? '#f97316' : '#38bdf8';
+      ctx.fillStyle = p.playerIndex === 2 ? 'rgba(249, 115, 22, 0.08)' : 'rgba(56, 189, 248, 0.09)';
       ctx.lineWidth = p.shield >= 2 ? 2.6 : 1.7;
+      ctx.shadowColor = p.playerIndex === 2 ? '#f97316' : '#38bdf8';
+      ctx.shadowBlur = 14;
       ctx.beginPath();
-      ctx.arc(0, 0, p.radius + 11, 0, Math.PI * 2);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const hx = Math.cos(a) * sr;
+        const hy = Math.sin(a) * sr;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Co-op P1 / P2 subtle tag above survivor
+    // Co-op P1 / P2 tag
     if (this.coopMode) {
       ctx.fillStyle = p.playerIndex === 2 ? '#fb923c' : '#7dd3fc';
       ctx.font = '700 10px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(`P${p.playerIndex}`, 0, -24);
+      ctx.fillText(`P${p.playerIndex}`, 0, -28);
     }
 
-    ctx.rotate(p.aimAngle);
+    ctx.rotate(p.aimAngle + (p.bankAngle ?? 0));
 
-    const bob = Math.sin(p.stridePhase) * 1.6;
+    const bob = Math.sin(p.stridePhase) * 1.4;
     const recoilOffset = -p.recoil;
 
+    // 6a. Dual Ion Backpack Thruster Plumes (reactive to speed & dash!)
+    const thrustPower = p.dashTimer > 0 ? 1.85 : Math.min(1, speedMag / 340);
+    if (thrustPower > 0.08) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const flameLen = (10 + thrustPower * 18) * (0.85 + Math.random() * 0.3);
+      for (const ty of [-6.5, 6.5]) {
+        const fgrad = ctx.createLinearGradient(-11, ty, -11 - flameLen, ty);
+        fgrad.addColorStop(0, '#ffffff');
+        fgrad.addColorStop(0.35, visorColor);
+        fgrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = fgrad;
+        ctx.beginPath();
+        ctx.moveTo(-10, ty - 2.6);
+        ctx.lineTo(-10 - flameLen, ty);
+        ctx.lineTo(-10, ty + 2.6);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 6b. 4-Stage Visually Evolving Heavy Weapon Rig
     ctx.save();
     ctx.translate(recoilOffset, 0);
     ctx.strokeStyle = accent;
-    ctx.fillStyle = '#0f172a';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#0a1220';
+    ctx.lineWidth = 1.9;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 12;
 
-    const barrelLen = 18 + Math.min(tier.level, 25) * 0.45;
-    if (tier.barrels <= 2) {
-      ctx.fillRect(6, -3.5, barrelLen, 7);
-      ctx.strokeRect(6, -3.5, barrelLen, 7);
-    } else {
-      ctx.fillRect(5, -8, barrelLen, 4.5);
-      ctx.strokeRect(5, -8, barrelLen, 4.5);
-      ctx.fillRect(5, 3.5, barrelLen, 4.5);
-      ctx.strokeRect(5, 3.5, barrelLen, 4.5);
+    const barrelLen = 20 + Math.min(tier.level, 25) * 0.48;
+    if (tier.level < 5) {
+      // Stage 1: Sleek Beveled Pulse Carbine
+      ctx.beginPath();
+      ctx.moveTo(6, -4.5);
+      ctx.lineTo(6 + barrelLen, -2.5);
+      ctx.lineTo(6 + barrelLen, 2.5);
+      ctx.lineTo(6, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
       ctx.fillStyle = accent;
-      ctx.fillRect(7, -1.8, barrelLen * 0.85, 3.6);
+      ctx.fillRect(10, -1.2, barrelLen * 0.65, 2.4);
+    } else if (tier.level < 12) {
+      // Stage 2: Twin-Rail Magnetic Assault Cannon
+      ctx.fillRect(5, -8.5, barrelLen, 4.2);
+      ctx.strokeRect(5, -8.5, barrelLen, 4.2);
+      ctx.fillRect(5, 4.3, barrelLen, 4.2);
+      ctx.strokeRect(5, 4.3, barrelLen, 4.2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(8, -1.6, barrelLen * 0.88, 3.2);
+    } else if (tier.level < 20) {
+      // Stage 3: Overdrive Tri-Rail Arc Lance
+      ctx.beginPath();
+      ctx.moveTo(4, -10.5);
+      ctx.lineTo(8 + barrelLen, -5.5);
+      ctx.lineTo(4 + barrelLen, -3);
+      ctx.lineTo(4, -5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(4, 10.5);
+      ctx.lineTo(8 + barrelLen, 5.5);
+      ctx.lineTo(4 + barrelLen, 3);
+      ctx.lineTo(4, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.fillRect(7, -2.2, barrelLen * 0.95, 4.4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(9, -0.9, barrelLen * 0.8, 1.8);
+    } else {
+      // Stage 4 (Lv 20+): Apex Floating Singularity Exo-Rig (levitating detached magnetic rails!)
+      const floatPulse = Math.sin(this.survivalTime * 9) * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(6, -12 - floatPulse);
+      ctx.lineTo(12 + barrelLen, -6 - floatPulse * 0.5);
+      ctx.lineTo(7 + barrelLen, -3.5 - floatPulse * 0.5);
+      ctx.lineTo(4, -7.5 - floatPulse);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(6, 12 + floatPulse);
+      ctx.lineTo(12 + barrelLen, 6 + floatPulse * 0.5);
+      ctx.lineTo(7 + barrelLen, 3.5 + floatPulse * 0.5);
+      ctx.lineTo(4, 7.5 + floatPulse);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Blazing suspended singularity beam core
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(9, -2, barrelLen * 0.96, 4);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(14 + barrelLen * 0.45, 0, 5.5 + floatPulse * 0.4, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
+    // Flanking Wing Side-Pods (Tier 9+)
     if (tier.sidePods) {
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(-2, -16, 13, 4.5);
-      ctx.strokeRect(-2, -16, 13, 4.5);
-      ctx.fillRect(-2, 11.5, 13, 4.5);
-      ctx.strokeRect(-2, 11.5, 13, 4.5);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.7;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(-4, side * 13);
+        ctx.lineTo(11, side * 17);
+        ctx.lineTo(8, side * 21);
+        ctx.lineTo(-7, side * 17);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
     }
 
+    // Rear Stabilizer Twin Cannon (Tier 10+)
     if (tier.rearGuard) {
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(-19, -4, 9, 8);
-      ctx.strokeRect(-19, -4, 9, 8);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(-12, -5.5);
+      ctx.lineTo(-22, -3.5);
+      ctx.lineTo(-22, 3.5);
+      ctx.lineTo(-12, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
     }
 
+    // Starburst Muzzle Flash
     if (p.muzzleFlash > 0.1) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const mx = barrelLen + 9;
+      const mr = 5 + p.muzzleFlash * 10;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(barrelLen + 8, 0, 5 + p.muzzleFlash * 8, 0, Math.PI * 2);
+      ctx.arc(mx, 0, mr * 0.6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(mx - mr, 0);
+      ctx.lineTo(mx + mr * 1.4, 0);
+      ctx.moveTo(mx, -mr);
+      ctx.lineTo(mx, mr);
+      ctx.stroke();
+      ctx.restore();
     }
     ctx.restore();
 
-    ctx.fillStyle = '#0b1322';
+    // 6c. Swept-Back Angular Stealth Shoulder Pauldrons (Beveled Cyber-Armor)
+    ctx.fillStyle = '#070d19';
     ctx.strokeStyle = p.playerIndex === 2 ? '#fed7aa' : '#e2e8f0';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.0;
+    ctx.shadowColor = visorColor;
+    ctx.shadowBlur = 14;
+
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(6, side * 6 + bob * 0.3);
+      ctx.lineTo(2, side * 15 + bob * 0.3);
+      ctx.lineTo(-11, side * 13 + bob * 0.3);
+      ctx.lineTo(-14, side * 6 + bob * 0.3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing neon shoulder trim stripe
+      ctx.save();
+      ctx.strokeStyle = visorColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(1, side * 12.5 + bob * 0.3);
+      ctx.lineTo(-9, side * 10.5 + bob * 0.3);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Armored Spine & Glowing Chest Reactor Core
+    ctx.fillStyle = '#0c1629';
     ctx.beginPath();
-    ctx.roundRect(-10, -13 + bob * 0.4, 15, 26, 6);
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-2, -9);
+    ctx.lineTo(-13, -6);
+    ctx.lineTo(-13, 6);
+    ctx.lineTo(-2, 9);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#111c30';
+    // Pulsing backpack reactor core
+    ctx.fillStyle = visorColor;
     ctx.beginPath();
-    ctx.arc(1, 0, 8.5, 0, Math.PI * 2);
+    ctx.arc(-8.5, 0, 2.4 + Math.sin(this.survivalTime * 8) * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6d. Sleek Angular Cyber-Vanguard Helmet + Swept Twin Crest Fins + V-Visor
+    ctx.fillStyle = '#0e192e';
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(10.5, 0);
+    ctx.lineTo(3, -7.2);
+    ctx.lineTo(-6.5, -5.5);
+    ctx.lineTo(-9, 0);
+    ctx.lineTo(-6.5, 5.5);
+    ctx.lineTo(3, 7.2);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = p.overclockTimer > 0 ? '#f97316' : trailColor;
+    // Swept twin tactical helmet crest fins
+    ctx.strokeStyle = visorColor;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(4.5, 0, 4.2, -Math.PI * 0.45, Math.PI * 0.45);
+    ctx.moveTo(-1, -5.5);
+    ctx.lineTo(-10, -9);
+    ctx.moveTo(-1, 5.5);
+    ctx.lineTo(-10, 9);
+    ctx.stroke();
+
+    // Blazing V-Shaped Cyber Visor
+    ctx.fillStyle = visorColor;
+    ctx.shadowColor = visorColor;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.moveTo(9.2, 0);
+    ctx.lineTo(3.5, -5.4);
+    ctx.lineTo(1.2, -3.5);
+    ctx.lineTo(5.6, 0);
+    ctx.lineTo(1.2, 3.5);
+    ctx.lineTo(3.5, 5.4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp white specular glint on visor tip
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(6.8, 0, 1.4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();

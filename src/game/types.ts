@@ -99,6 +99,8 @@ export interface Player {
   alive: boolean;
   downed: boolean;
   reviveProgress: number;
+  cape?: Vec2[];
+  bankAngle?: number;
 }
 
 export interface Bullet {
