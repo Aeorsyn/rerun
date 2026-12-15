@@ -7,8 +7,8 @@ BUILD_DIR="$ANDROID_DIR/build"
 OUT_DIR="$ROOT_DIR/releases"
 
 SDK="${ANDROID_HOME:-/opt/android-sdk}"
-BUILD_TOOLS="$SDK/build-tools/35.0.0"
-PLATFORM_JAR="$SDK/platforms/android-35/android.jar"
+BUILD_TOOLS="$SDK/build-tools/34.0.0"
+PLATFORM_JAR="$SDK/platforms/android-34/android.jar"
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/assets" "$OUT_DIR"
@@ -19,14 +19,22 @@ npm run build
 node "$ROOT_DIR/scripts/build-standalone.mjs"
 cp "$ROOT_DIR/dist/rerun-standalone.html" "$BUILD_DIR/assets/index.html"
 
-# 2. Link resources & manifest into base APK via aapt2
+# 2. Compile Android resources (launcher icons -> real resources.arsc)
+"$BUILD_TOOLS/aapt2" compile --dir "$ANDROID_DIR/res" -o "$BUILD_DIR/res.zip"
+
+# 3. Link resources, manifest & assets into base APK
 "$BUILD_TOOLS/aapt2" link \
   -I "$PLATFORM_JAR" \
   --manifest "$ANDROID_DIR/AndroidManifest.xml" \
+  --min-sdk-version 24 \
+  --target-sdk-version 34 \
+  --version-code 2 \
+  --version-name 0.2.0 \
   -A "$BUILD_DIR/assets" \
+  "$BUILD_DIR/res.zip" \
   -o "$BUILD_DIR/unsigned.apk"
 
-# 3. Compile Java activity & convert to DEX
+# 4. Compile Java activity & convert to DEX
 javac --release 11 \
   -classpath "$PLATFORM_JAR" \
   -d "$BUILD_DIR/classes" \
@@ -38,26 +46,32 @@ javac --release 11 \
   --output "$BUILD_DIR/dex" \
   "$BUILD_DIR/classes/com/aeorsyn/rerun/MainActivity.class"
 
-# 4. Pack classes.dex into APK
-(cd "$BUILD_DIR/dex" && zip -q "$BUILD_DIR/unsigned.apk" classes.dex)
+# 5. Store classes.dex uncompressed (-0) for Android 10+ mmap compatibility
+(cd "$BUILD_DIR/dex" && zip -q -0 "$BUILD_DIR/unsigned.apk" classes.dex)
 
-# 5. Align APK
+# 6. Align APK on 4-byte boundaries
 "$BUILD_TOOLS/zipalign" -f -p 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
 
-# 6. Generate debug keystore if needed & sign APK
-KEYSTORE="$BUILD_DIR/debug.keystore"
-keytool -genkeypair -v \
-  -keystore "$KEYSTORE" \
-  -storepass android \
-  -alias androiddebugkey \
-  -keypass android \
-  -keyalg RSA \
-  -keysize 2048 \
-  -validity 10000 \
-  -dname "CN=RERUN Debug,O=Aeorsyn,C=US" >/dev/null 2>&1
+# 7. Use persistent debug keystore so updates never fail signature checks
+KEYSTORE="$ANDROID_DIR/debug.keystore"
+if [ ! -f "$KEYSTORE" ]; then
+  keytool -genkeypair -v \
+    -keystore "$KEYSTORE" \
+    -storepass android \
+    -alias androiddebugkey \
+    -keypass android \
+    -keyalg RSA \
+    -keysize 2048 \
+    -validity 10000 \
+    -dname "CN=RERUN Debug,O=Aeorsyn,C=US" >/dev/null 2>&1
+fi
 
+# 8. Sign with v1 + v2 + v3 schemes for maximum Android 7–16 compatibility
 APK_OUT="$OUT_DIR/rerun-android.apk"
 "$BUILD_TOOLS/apksigner" sign \
+  --v1-signing-enabled true \
+  --v2-signing-enabled true \
+  --v3-signing-enabled true \
   --ks "$KEYSTORE" \
   --ks-pass pass:android \
   --ks-key-alias androiddebugkey \
@@ -66,4 +80,6 @@ APK_OUT="$OUT_DIR/rerun-android.apk"
   "$BUILD_DIR/aligned.apk"
 
 "$BUILD_TOOLS/apksigner" verify --verbose "$APK_OUT"
+"$BUILD_TOOLS/zipalign" -c -v 4 "$APK_OUT"
+"$BUILD_TOOLS/aapt2" dump badging "$APK_OUT" | head -n 12
 ls -lh "$APK_OUT"
