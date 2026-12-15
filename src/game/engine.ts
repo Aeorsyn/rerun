@@ -39,6 +39,40 @@ interface GeomStreak {
   color: string;
 }
 
+interface LightRay {
+  x: number;
+  y: number;
+  angle: number;
+  vAngle: number;
+  length: number;
+  width: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+interface PolygonShard {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  vAngle: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+interface DashAfterimage {
+  x: number;
+  y: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
 export class RerunEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -56,13 +90,17 @@ export class RerunEngine {
   private viewH = window.innerHeight;
   private dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-  // Camera & screen FX
+  // Camera & cinematic time/zoom FX
   private camX = WORLD_W * 0.5;
   private camY = WORLD_H * 0.5;
+  private camZoom = 1;
+  private camZoomVel = 0;
+  private timeScale = 1;
   private shakeTrauma = 0;
   private hitStopTimer = 0;
   private damageFlash = 0;
   private empFlash = 0;
+  private speedLinesAlpha = 0;
   private lastAimScreenX = window.innerWidth * 0.5;
   private lastAimScreenY = window.innerHeight * 0.5;
   private lastUsingStickAim = false;
@@ -79,6 +117,9 @@ export class RerunEngine {
   private shockwaves: Shockwave[] = [];
   private arcs: ArcBolt[] = [];
   private streaks: GeomStreak[] = [];
+  private lightRays: LightRay[] = [];
+  private shards: PolygonShard[] = [];
+  private afterimages: DashAfterimage[] = [];
   private texts: FloatingText[] = [];
 
   // Run telemetry
@@ -286,6 +327,9 @@ export class RerunEngine {
     this.shockwaves = [];
     this.arcs = [];
     this.streaks = [];
+    this.lightRays = [];
+    this.shards = [];
+    this.afterimages = [];
     this.texts = [];
 
     if (coop) {
@@ -299,10 +343,14 @@ export class RerunEngine {
 
     this.camX = WORLD_W * 0.5;
     this.camY = WORLD_H * 0.5;
+    this.camZoom = 1;
+    this.camZoomVel = 0;
+    this.timeScale = 1;
     this.shakeTrauma = 0;
     this.hitStopTimer = 0;
     this.damageFlash = 0;
     this.empFlash = 0;
+    this.speedLinesAlpha = 0;
     this.score = 0;
     this.multiplier = 1;
     this.multiplierGeoms = 0;
@@ -321,14 +369,64 @@ export class RerunEngine {
     this.summary = null;
   }
 
-  private update(dt: number): void {
+  private triggerCinematicBeat(slowScale: number, zoomKick: number): void {
+    this.timeScale = Math.min(this.timeScale, slowScale);
+    this.camZoomVel += zoomKick;
+  }
+
+  private spawnLightBurst(x: number, y: number, color: string, count: number, maxLen: number): void {
+    for (let i = 0; i < count && this.lightRays.length < 48; i++) {
+      const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      this.lightRays.push({
+        x,
+        y,
+        angle: a,
+        vAngle: (Math.random() - 0.5) * 0.7,
+        length: maxLen * (0.65 + Math.random() * 0.5),
+        width: 5 + Math.random() * 7,
+        life: 0.42 + Math.random() * 0.18,
+        maxLife: 0.6,
+        color,
+      });
+    }
+  }
+
+  private spawnPolygonShards(x: number, y: number, color: string, count: number, speedMult = 1): void {
+    for (let i = 0; i < count && this.shards.length < 180; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = (110 + Math.random() * 240) * speedMult;
+      this.shards.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        angle: Math.random() * Math.PI * 2,
+        vAngle: (Math.random() - 0.5) * 18,
+        size: 5 + Math.random() * 6,
+        life: 0.48 + Math.random() * 0.35,
+        maxLife: 0.83,
+        color: i % 4 === 0 ? '#ffffff' : color,
+      });
+    }
+  }
+
+  private update(rawDt: number): void {
     const inp = this.input.poll(this.camX, this.camY, this.viewW, this.viewH, this.coopMode);
     this.lastAimScreenX = inp.aimScreenX;
     this.lastAimScreenY = inp.aimScreenY;
     this.lastUsingStickAim = inp.usingStickAim;
 
-    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
-    this.empFlash = Math.max(0, this.empFlash - dt * 2.2);
+    this.damageFlash = Math.max(0, this.damageFlash - rawDt * 2.4);
+    this.empFlash = Math.max(0, this.empFlash - rawDt * 2.2);
+    this.speedLinesAlpha = Math.max(0, this.speedLinesAlpha - rawDt * 3.0);
+
+    // Smoothly recover timeScale back to 1.0 and spring-damp camera zoom-punch
+    this.timeScale += (1 - this.timeScale) * Math.min(1, rawDt * 6.5);
+    const zoomForce = (1 - this.camZoom) * 130;
+    this.camZoomVel = (this.camZoomVel + zoomForce * rawDt) * Math.pow(0.015, rawDt);
+    this.camZoom = Math.max(0.92, Math.min(1.12, this.camZoom + this.camZoomVel * rawDt));
+
+    const dt = rawDt * this.timeScale;
 
     if (inp.confirmPressed && this.phase === 'gameover') {
       this.startNewRun(this.coopMode);
@@ -341,7 +439,7 @@ export class RerunEngine {
     }
 
     if (this.phase === 'title') {
-      this.titlePulseTimer -= dt;
+      this.titlePulseTimer -= rawDt;
       if (this.titlePulseTimer <= 0) {
         this.titlePulseTimer = 1.35;
         const rx = WORLD_W * 0.5 + (Math.random() - 0.5) * 680;
@@ -359,9 +457,9 @@ export class RerunEngine {
           chromatic: true,
         });
       }
-      this.grid.update(dt);
-      this.updateVfx(dt);
-      this.hudEmitAccum += dt;
+      this.grid.update(rawDt);
+      this.updateVfx(rawDt);
+      this.hudEmitAccum += rawDt;
       if (this.hudEmitAccum >= 0.25) {
         this.hudEmitAccum = 0;
         this.emitHud();
@@ -370,8 +468,8 @@ export class RerunEngine {
     }
 
     if (this.phase !== 'playing') {
-      this.grid.update(dt * 0.35);
-      this.updateVfx(dt * 0.45);
+      this.grid.update(rawDt * 0.35);
+      this.updateVfx(rawDt * 0.45);
       return;
     }
 
@@ -380,7 +478,7 @@ export class RerunEngine {
       if (inp.perkChoice !== null) {
         this.choosePerk(inp.perkChoice);
       } else {
-        this.perkTimer -= dt;
+        this.perkTimer -= rawDt;
         if (this.perkTimer <= 0) {
           this.pendingPerks = null;
           this.perkTimer = 0;
@@ -389,7 +487,7 @@ export class RerunEngine {
     }
 
     if (this.hitStopTimer > 0) {
-      this.hitStopTimer -= dt;
+      this.hitStopTimer -= rawDt;
       return;
     }
 
@@ -588,7 +686,18 @@ export class RerunEngine {
       p.dashTimer -= dt;
       p.vx = p.dashDirX * baseSpeed * 2.95;
       p.vy = p.dashDirY * baseSpeed * 2.95;
+      this.speedLinesAlpha = Math.max(this.speedLinesAlpha, 0.85);
       this.spawnTrailParticle(p, true);
+      if (this.afterimages.length < 24) {
+        this.afterimages.push({
+          x: p.x,
+          y: p.y,
+          angle: p.aimAngle,
+          life: 0.28,
+          maxLife: 0.28,
+          color: this.getPlayerTrailColor(p),
+        });
+      }
     } else {
       const targetVx = moveX * baseSpeed;
       const targetVy = moveY * baseSpeed;
@@ -853,10 +962,12 @@ export class RerunEngine {
 
     this.sound.playSmartBomb();
     this.input.rumble(420, 0.85, 1.0);
-    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.92);
-    this.empFlash = 0.65;
-    this.hitStopTimer = 0.055;
-    this.grid.applyExplosiveForce(p.x, p.y, 520, radius);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.96);
+    this.empFlash = 0.72;
+    this.triggerCinematicBeat(0.18, 0.85);
+    this.grid.applyExplosiveForce(p.x, p.y, 560, radius);
+    this.grid.triggerMatrixPulse(p.x, p.y);
+    this.spawnLightBurst(p.x, p.y, '#38bdf8', 12, 520);
 
     this.shockwaves.push({
       x: p.x,
@@ -1137,10 +1248,20 @@ export class RerunEngine {
       if (b.fromEnemy) {
         let hitPlayer = false;
         for (const p of this.players) {
-          if (p.alive && !p.downed && p.invulnTimer <= 0 && Math.hypot(b.x - p.x, b.y - p.y) < b.radius + p.radius) {
+          if (!p.alive || p.downed) continue;
+          const d = Math.hypot(b.x - p.x, b.y - p.y);
+          if (p.invulnTimer <= 0 && d < b.radius + p.radius) {
             this.damagePlayer(p);
             hitPlayer = true;
             break;
+          }
+          // Clutch Graze: narrowly dodging an enemy projectile triggers spark-arc & bonus!
+          if (d < b.radius + p.radius + 22 && !b.hitIds.has(-p.playerIndex)) {
+            b.hitIds.add(-p.playerIndex);
+            this.score += 100 * this.multiplier;
+            this.sound.playGraze();
+            this.spawnImpactSparks((p.x + b.x) * 0.5, (p.y + b.y) * 0.5, 195, 5);
+            this.pushCallout(p.x, p.y - 26, 'GRAZE +100', '#7dd3fc', 11);
           }
         }
         if (!hitPlayer) nextBullets.push(b);
@@ -1241,6 +1362,25 @@ export class RerunEngine {
     const wells = this.enemies.filter((e) => e.kind === 'gravityWell' && e.spawnTimer <= 0 && e.hp > 0);
     for (const w of wells) {
       this.grid.applyImplosiveForce(w.x, w.y, 28, 270);
+      // Swirling accretion disk particles spiraling into the event horizon
+      if (Math.random() < 0.45 && this.particles.length < 620) {
+        const a = Math.random() * Math.PI * 2;
+        const dist = 42 + Math.random() * 58;
+        const px = w.x + Math.cos(a) * dist;
+        const py = w.y + Math.sin(a) * dist;
+        this.particles.push({
+          x: px,
+          y: py,
+          vx: -Math.cos(a) * 140 - Math.sin(a) * 110,
+          vy: -Math.sin(a) * 140 + Math.cos(a) * 110,
+          size: 2.2,
+          life: 0.32,
+          maxLife: 0.32,
+          color: Math.random() > 0.4 ? '#fb923c' : '#ff4d4d',
+          drag: 0.96,
+          spark: true,
+        });
+      }
       for (const p of this.players) {
         if (!p.alive || p.downed) continue;
         const dx = w.x - p.x;
@@ -1499,8 +1639,16 @@ export class RerunEngine {
     if (this.score > this.bestScore) this.bestScore = this.score;
 
     const heavy = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell' || e.kind === 'splitter';
+    const bossTier = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell';
     this.sound.playEnemyKill(heavy);
-    this.grid.applyExplosiveForce(e.x, e.y, heavy ? 220 : 88, heavy ? 280 : 155);
+    this.grid.applyExplosiveForce(e.x, e.y, bossTier ? 290 : heavy ? 220 : 92, bossTier ? 340 : heavy ? 280 : 155);
+    this.spawnPolygonShards(e.x, e.y, e.color, bossTier ? 12 : heavy ? 7 : 3, bossTier ? 1.35 : 1);
+
+    if (bossTier) {
+      this.triggerCinematicBeat(0.32, 0.52);
+      this.spawnLightBurst(e.x, e.y, e.color, 9, 310);
+      this.grid.triggerMatrixPulse(e.x, e.y);
+    }
 
     // Custom Kill FX from Armory!
     const kfx = this.loadout.killFx;
@@ -1955,6 +2103,27 @@ export class RerunEngine {
       return s.life > 0;
     });
 
+    this.lightRays = this.lightRays.filter((r) => {
+      r.life -= dt;
+      r.angle += r.vAngle * dt;
+      return r.life > 0;
+    });
+
+    this.shards = this.shards.filter((sh) => {
+      sh.life -= dt;
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      sh.vx *= Math.pow(0.91, dt * 60);
+      sh.vy *= Math.pow(0.91, dt * 60);
+      sh.angle += sh.vAngle * dt;
+      return sh.life > 0;
+    });
+
+    this.afterimages = this.afterimages.filter((ai) => {
+      ai.life -= dt;
+      return ai.life > 0;
+    });
+
     this.texts = this.texts.filter((t) => {
       t.life -= dt;
       t.y += t.vy * dt;
@@ -2044,14 +2213,16 @@ export class RerunEngine {
     ctx.fillStyle = '#04060b';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-    const shakeAmt = this.shakeTrauma * this.shakeTrauma * 19;
+    const shakeAmt = this.shakeTrauma * this.shakeTrauma * 21;
     const shakeX = (Math.random() - 0.5) * 2 * shakeAmt;
     const shakeY = (Math.random() - 0.5) * 2 * shakeAmt;
-    const offsetX = Math.round(this.viewW * 0.5 - this.camX + shakeX);
-    const offsetY = Math.round(this.viewH * 0.5 - this.camY + shakeY);
 
     ctx.save();
-    ctx.translate(offsetX, offsetY);
+    ctx.translate(this.viewW * 0.5 + shakeX, this.viewH * 0.5 + shakeY);
+    if (Math.abs(this.camZoom - 1) > 0.001) {
+      ctx.scale(this.camZoom, this.camZoom);
+    }
+    ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
 
     const viewLeft = this.camX - this.viewW * 0.5 - 80;
     const viewTop = this.camY - this.viewH * 0.5 - 80;
@@ -2300,7 +2471,69 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 13. Survivors + Custom Halos + Revive Beacons
+    // 13. Volumetric Light Rays, Spinning Polygon Shards & Dash Ghost Afterimages
+    if (this.lightRays.length > 0 || this.shards.length > 0 || this.afterimages.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Volumetric additive light shafts
+      for (const r of this.lightRays) {
+        const a = Math.max(0, r.life / r.maxLife);
+        const len = r.length * (1.2 - a * 0.3);
+        const ex = r.x + Math.cos(r.angle) * len;
+        const ey = r.y + Math.sin(r.angle) * len;
+        const grad = ctx.createLinearGradient(r.x, r.y, ex, ey);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.25, r.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = a * 0.72;
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = r.width * a;
+        ctx.beginPath();
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+      }
+
+      // Spinning fractured wireframe triangle shards
+      for (const sh of this.shards) {
+        const a = Math.max(0, sh.life / sh.maxLife);
+        ctx.save();
+        ctx.translate(sh.x, sh.y);
+        ctx.rotate(sh.angle);
+        ctx.globalAlpha = a * 0.9;
+        ctx.strokeStyle = sh.color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(sh.size, 0);
+        ctx.lineTo(-sh.size * 0.7, -sh.size * 0.6);
+        ctx.lineTo(-sh.size * 0.7, sh.size * 0.6);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Holographic Dash Ghost Afterimages
+      for (const ai of this.afterimages) {
+        const a = Math.max(0, ai.life / ai.maxLife);
+        ctx.save();
+        ctx.translate(ai.x, ai.y);
+        ctx.rotate(ai.angle);
+        ctx.globalAlpha = a * 0.55;
+        ctx.strokeStyle = ai.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-10, -13, 15, 26, 6);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(1, 0, 8.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 14. Survivors + Custom Halos + Revive Beacons
     if (this.phase !== 'title') {
       for (const p of this.players) {
         if (p.downed && this.coopMode) {
@@ -2311,7 +2544,7 @@ export class RerunEngine {
       }
     }
 
-    // 13. Compact, fast-fading floating callouts (never blocks view of enemies)
+    // 15. Compact, fast-fading floating callouts (never blocks view of enemies)
     for (const t of this.texts) {
       const ratio = Math.max(0, t.life / t.maxLife);
       ctx.save();
@@ -2325,7 +2558,29 @@ export class RerunEngine {
 
     ctx.restore(); // End world transform
 
-    // 14. Screen-space vignette + flashes
+    // 16. Cyber Speed Lines (during Dash or Overclock!)
+    const speedIntensity = Math.max(this.speedLinesAlpha, this.p1.overclockTimer > 0 ? 0.25 : 0);
+    if (this.phase === 'playing' && speedIntensity > 0.04) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const cx = this.viewW * 0.5;
+      const cy = this.viewH * 0.5;
+      const outerR = Math.hypot(cx, cy);
+      ctx.strokeStyle = this.p1.overclockTimer > 0 ? 'rgba(249, 115, 22, 0.35)' : 'rgba(56, 189, 248, 0.38)';
+      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = speedIntensity * 0.65;
+      for (let i = 0; i < 20; i++) {
+        const a = (i / 20) * Math.PI * 2 + this.survivalTime * 1.4;
+        const innerR = outerR * (0.64 + (i % 3) * 0.06);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR);
+        ctx.lineTo(cx + Math.cos(a) * outerR, cy + Math.sin(a) * outerR);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 17. Screen-space vignette + Last-Hull Adrenaline Heartbeat + flashes
     const vig = ctx.createRadialGradient(
       this.viewW * 0.5,
       this.viewH * 0.5,
@@ -2338,6 +2593,23 @@ export class RerunEngine {
     vig.addColorStop(1, 'rgba(2, 5, 11, 0.5)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    // Last-Hull Adrenaline Heartbeat edge glow when at 1 HP & 0 Shield
+    if (this.phase === 'playing' && this.p1.alive && this.p1.hp === 1 && this.p1.shield === 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.survivalTime * 7.5);
+      const heart = ctx.createRadialGradient(
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.min(this.viewW, this.viewH) * 0.35,
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.hypot(this.viewW, this.viewH) * 0.6
+      );
+      heart.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      heart.addColorStop(1, `rgba(244, 63, 94, ${(0.12 + pulse * 0.22).toFixed(2)})`);
+      ctx.fillStyle = heart;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
 
     if (this.damageFlash > 0.01) {
       ctx.fillStyle = `rgba(244, 63, 94, ${(this.damageFlash * 0.32).toFixed(2)})`;

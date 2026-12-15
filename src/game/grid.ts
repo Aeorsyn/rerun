@@ -46,6 +46,17 @@ export class SpringGrid {
   private stars: StarMote[];
   private streams: MatrixStream[];
   private elapsed = 0;
+  private pulseX = 0;
+  private pulseY = 0;
+  private pulseRadius = 0;
+  private pulseAlpha = 0;
+
+  triggerMatrixPulse(x: number, y: number): void {
+    this.pulseX = x;
+    this.pulseY = y;
+    this.pulseRadius = 10;
+    this.pulseAlpha = 1.0;
+  }
 
   constructor(width: number, height: number, cols = 48, rows = 30) {
     this.width = width;
@@ -190,6 +201,10 @@ export class SpringGrid {
 
   update(dt: number): void {
     this.elapsed += dt;
+    if (this.pulseAlpha > 0) {
+      this.pulseRadius += dt * 1350;
+      this.pulseAlpha = Math.max(0, this.pulseAlpha - dt * 1.15);
+    }
 
     // Advance deep-universe Matrix code columns
     for (const s of this.streams) {
@@ -289,12 +304,19 @@ export class SpringGrid {
       if (syHead < viewTop - 40 || syHead - s.length * step > viewBottom + 40) continue;
 
       ctx.font = `700 ${s.fontSize}px "JetBrains Mono", monospace`;
+      const pulseHit =
+        this.pulseAlpha > 0.02
+          ? Math.max(0, 1 - Math.abs(Math.hypot(sx - this.pulseX, syHead - this.pulseY) - this.pulseRadius) / 180) *
+            this.pulseAlpha
+          : 0;
       for (let i = 0; i < s.length; i++) {
         const gy = syHead - i * step;
         if (gy < viewTop - 20 || gy > viewBottom + 20) continue;
         const fade = 1 - i / s.length;
         const ch = MATRIX_GLYPHS[(s.seed + i * 7 + (i === 0 ? tick : Math.floor(tick / 3))) % MATRIX_GLYPHS.length];
-        if (i === 0) {
+        if (pulseHit > 0.15) {
+          ctx.fillStyle = `hsla(${matrixHue}, 100%, ${Math.round(78 + pulseHit * 20)}%, ${(0.35 + pulseHit * 0.55).toFixed(3)})`;
+        } else if (i === 0) {
           ctx.fillStyle = `hsla(${matrixHue}, 100%, 82%, 0.42)`;
         } else {
           ctx.fillStyle = `hsla(${matrixHue}, 92%, 52%, ${(fade * 0.24).toFixed(3)})`;
