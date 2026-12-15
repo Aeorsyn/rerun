@@ -385,9 +385,14 @@ export class RerunEngine {
     p.bonusDroneTimer = Math.max(0, p.bonusDroneTimer - dt);
     p.magnetSurgeTimer = Math.max(0, p.magnetSurgeTimer - dt);
 
-    // Aiming
+    // Aiming (Stick -> Auto-Aim -> Mouse)
     if (inp.usingStickAim) {
       p.aimAngle = Math.atan2(inp.aimStickY, inp.aimStickX);
+    } else if (this.input.autoAim) {
+      const target = this.findNearestEnemy(p.x, p.y, 900);
+      if (target) {
+        p.aimAngle = Math.atan2(target.y - p.y, target.x - p.x);
+      }
     } else {
       const dx = inp.aimWorldX - p.x;
       const dy = inp.aimWorldY - p.y;
@@ -2253,6 +2258,7 @@ export class RerunEngine {
       dronesRatio: Math.min(1, p.bonusDroneTimer / 14),
       magnetRatio: Math.min(1, p.magnetSurgeTimer / 7),
       autoFire: this.input.autoFire,
+      autoAim: this.input.autoAim,
       muted: this.sound.muted,
       controllerKind: this.input.controllerKind,
       pendingPerks: this.pendingPerks,

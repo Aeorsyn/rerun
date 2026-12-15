@@ -264,6 +264,7 @@ export interface HudSnapshot {
   dronesRatio: number;
   magnetRatio: number;
   autoFire: boolean;
+  autoAim: boolean;
   muted: boolean;
   controllerKind: 'none' | 'ps5' | 'xbox' | 'generic';
   pendingPerks: PerkDef[] | null;

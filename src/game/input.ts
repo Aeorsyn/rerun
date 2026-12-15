@@ -81,7 +81,8 @@ export class InputManager {
     dpadRight: false,
   };
 
-  autoFire = false;
+  autoFire = true;
+  autoAim = false;
   isTouchDevice = false;
   controllerKind: ControllerKind = 'none';
   controllerName = '';
@@ -121,6 +122,7 @@ export class InputManager {
         if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyQ') this.dashQueued = true;
         if (code === 'Escape' || code === 'KeyP') this.pauseQueued = true;
         if (code === 'KeyF' || code === 'Tab') this.autoFire = !this.autoFire;
+        if (code === 'KeyC') this.autoAim = !this.autoAim;
         if (code === 'Digit1') this.perkQueued = 0;
         if (code === 'Digit2') this.perkQueued = 1;
         if (code === 'Digit3') this.perkQueued = 2;
@@ -139,17 +141,23 @@ export class InputManager {
       this.activePointerId = null;
     });
 
-    // Global Pointer + Mouse listeners on window so WASD + mouse never lose sync
-    // or get blocked by canvas focus / HUD overlays / drag gestures.
+    // Global Pointer + Mouse listeners on window (never clobber mouseDown=false on move)
     window.addEventListener(
       'pointermove',
       (e) => {
         if (e.pointerType === 'touch') return;
         this.updateMousePos(e.clientX, e.clientY);
-        // Continuously sync primary button state from hardware bitmask
-        if (!this.isInteractiveUiTarget(e.target)) {
-          this.mouseDown = (e.buttons & 1) !== 0;
+        if ((e.buttons & 1) !== 0 && !this.isInteractiveUiTarget(e.target)) {
+          this.mouseDown = true;
         }
+      },
+      { passive: true }
+    );
+
+    window.addEventListener(
+      'mousemove',
+      (e) => {
+        this.updateMousePos(e.clientX, e.clientY);
       },
       { passive: true }
     );
@@ -158,8 +166,8 @@ export class InputManager {
       if (e.pointerType === 'touch') return;
       this.updateMousePos(e.clientX, e.clientY);
       if (this.isInteractiveUiTarget(e.target)) return;
+      window.focus();
 
-      // Prevent browser drag/selection that can lock mouse while holding keys
       if (e.button === 0) {
         this.mouseDown = true;
         this.activePointerId = e.pointerId;
@@ -174,8 +182,8 @@ export class InputManager {
     window.addEventListener('pointerup', (e) => {
       if (e.pointerType === 'touch') return;
       if (e.button === 0 || e.pointerId === this.activePointerId) {
-        this.mouseDown = (e.buttons & 1) !== 0;
-        if (!this.mouseDown) this.activePointerId = null;
+        this.mouseDown = false;
+        this.activePointerId = null;
       }
     });
 
@@ -186,10 +194,10 @@ export class InputManager {
       }
     });
 
-    // Fallback mousedown/mouseup in case an embedded webview fires mouse events without pointer bitmask
     window.addEventListener('mousedown', (e) => {
       if (this.isInteractiveUiTarget(e.target)) return;
       this.updateMousePos(e.clientX, e.clientY);
+      window.focus();
       if (e.button === 0) this.mouseDown = true;
     });
 
@@ -313,6 +321,10 @@ export class InputManager {
 
   toggleAutoFire(): void {
     this.autoFire = !this.autoFire;
+  }
+
+  toggleAutoAim(): void {
+    this.autoAim = !this.autoAim;
   }
 
   private readGamepadAxes(gp: Gamepad): { lx: number; ly: number; rx: number; ry: number } {

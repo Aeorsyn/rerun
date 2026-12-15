@@ -48,6 +48,7 @@ const perkBar = document.getElementById('perk-bar')!;
 const perkOptions = document.getElementById('perk-options')!;
 const touchActions = document.getElementById('touch-actions')!;
 
+const btnAutoAim = document.getElementById('btn-autoaim')!;
 const btnAutoFire = document.getElementById('btn-autofire')!;
 const btnMute = document.getElementById('btn-mute')!;
 const hudController = document.getElementById('hud-controller')!;
@@ -103,6 +104,8 @@ const engine = new RerunEngine(canvas, (hud) => {
   hudGunName.textContent = hud.gunName;
   hudXpFill.style.width = `${Math.round(hud.xpRatio * 100)}%`;
 
+  btnAutoAim.textContent = hud.autoAim ? 'AIM: AUTO' : 'AIM: MAN';
+  btnAutoAim.classList.toggle('active', hud.autoAim);
   btnAutoFire.textContent = hud.autoFire ? 'AUTO: ON' : 'AUTO: OFF';
   btnAutoFire.classList.toggle('active', hud.autoFire);
   btnMute.textContent = hud.muted ? 'SFX: OFF' : 'SFX: ON';
@@ -179,6 +182,7 @@ bindHudButton('btn-deploy', () => engine.startNewRun());
 bindHudButton('btn-resume', () => engine.togglePause());
 bindHudButton('btn-restart-pause', () => engine.startNewRun());
 bindHudButton('btn-rerun', () => engine.startNewRun());
+bindHudButton('btn-autoaim', () => engine.input.toggleAutoAim());
 bindHudButton('btn-autofire', () => engine.input.toggleAutoFire());
 bindHudButton('btn-mute', () => {
   engine.sound.unlock();
