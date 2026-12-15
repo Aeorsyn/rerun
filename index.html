@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>RERUN — Endless Neon-Tactical Twin-Stick Survivor</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2305080f'/%3E%3Cpolygon points='32,8 54,32 32,56 10,32' fill='none' stroke='%2338bdf8' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23f97316'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="RERUN is an endless neon-tactical top-down twin-stick survivor shooter inspired by Geometry Wars with 25+ evolving weapon tiers, warping spring-grid physics, and infinite escalation."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main id="app" class="game-shell">
+      <canvas id="game-canvas" aria-label="RERUN game arena"></canvas>
+
+      <!-- Live Holographic Tactical HUD -->
+      <header id="hud" class="hud hidden" aria-live="off">
+        <div class="hud-top">
+          <!-- Score & Multiplier -->
+          <section class="hud-block hud-score-block">
+            <div class="hud-label">SCORE</div>
+            <div id="hud-score" class="hud-value tabular">0</div>
+            <div class="hud-subrow">
+              <span id="hud-mult" class="mult-badge tabular">x1</span>
+              <div class="mini-bar">
+                <div id="hud-mult-bar" class="mini-bar-fill mult-fill"></div>
+              </div>
+              <span class="best-readout">BEST <strong id="hud-best" class="tabular">0</strong></span>
+            </div>
+          </section>
+
+          <!-- Sector & Survival Timer -->
+          <section class="hud-block hud-center-block">
+            <div class="sector-row">
+              <span id="hud-sector" class="sector-tag">SECTOR 01</span>
+              <span id="hud-threat" class="threat-tag">LOW</span>
+            </div>
+            <div id="hud-timer" class="timer-value tabular">00:00.0</div>
+            <div class="kills-row"><span id="hud-kills" class="tabular">0</span> DESTROYED</div>
+          </section>
+
+          <!-- Survivability & Controls -->
+          <section class="hud-block hud-status-block">
+            <div class="vital-row">
+              <span class="vital-label">HULL</span>
+              <div id="hud-hp" class="pip-group"></div>
+              <span class="vital-label">SHIELD</span>
+              <div id="hud-shield" class="pip-group"></div>
+            </div>
+            <div class="vital-row">
+              <span class="vital-label">EMP</span>
+              <div id="hud-bombs" class="pip-group"></div>
+              <span class="vital-label">DASH</span>
+              <div class="dash-bar"><div id="hud-dash-bar" class="dash-bar-fill"></div></div>
+            </div>
+            <div class="hud-actions">
+              <span id="hud-controller" class="controller-badge hidden">PS5 DUALSENSE</span>
+              <button id="btn-autofire" type="button" class="hud-chip" title="Toggle Auto-Fire (F / Square)">AUTO: OFF</button>
+              <button id="btn-mute" type="button" class="hud-chip" title="Toggle Audio (M)">SFX: ON</button>
+              <button id="btn-pause" type="button" class="hud-chip" title="Pause (P / Options)">PAUSE</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Dynamic Level-up / Sector Banner -->
+        <div id="level-banner" class="level-banner hidden">
+          <div id="level-banner-title" class="level-banner-title"></div>
+          <div id="level-banner-sub" class="level-banner-sub"></div>
+        </div>
+
+        <!-- Bottom Weapon Telemetry + Non-Blocking Perk Bar -->
+        <div class="hud-bottom">
+          <div id="perk-bar" class="perk-bar hidden" role="group" aria-label="Choose a survivor perk">
+            <div id="perk-bar-header" class="perk-bar-header">MILESTONE PERK READY — PRESS [1] [2] [3] OR CLICK</div>
+            <div id="perk-options" class="perk-options"></div>
+          </div>
+
+          <div id="buff-row" class="buff-row"></div>
+
+          <section class="weapon-bar">
+            <div class="weapon-bar-head">
+              <span id="hud-gun-level" class="gun-lv tabular">LV.01</span>
+              <span id="hud-gun-name" class="gun-name">SIDEARM MK-I</span>
+              <span class="gun-hint">COLLECT GEOMS TO EVOLVE</span>
+            </div>
+            <div class="xp-track">
+              <div id="hud-xp-fill" class="xp-fill"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Touch Action Buttons (visible on touch devices) -->
+        <div id="touch-actions" class="touch-actions hidden">
+          <button id="btn-touch-dash" type="button" class="touch-btn touch-dash">DASH</button>
+          <button id="btn-touch-bomb" type="button" class="touch-btn touch-bomb">EMP</button>
+        </div>
+      </header>
+
+      <!-- Title Overlay -->
+      <section id="overlay-title" class="overlay">
+        <div class="panel title-panel">
+          <div class="eyebrow">ENDLESS TWIN-STICK SURVIVOR</div>
+          <h1 class="brand-title">RERUN</h1>
+          <p class="brand-copy">
+            No final wave. No safe corner. Evolve your weapon through 25+ escalating tiers and endless Overdrive until the grid consumes you.
+          </p>
+
+          <div class="controls-grid">
+            <div class="control-item"><kbd>WASD / L-STICK</kbd><span>Move</span></div>
+            <div class="control-item"><kbd>MOUSE / R-STICK / J</kbd><span>Aim &amp; Fire</span></div>
+            <div class="control-item"><kbd>SHIFT / L1 / ✕</kbd><span>Tactical Dash</span></div>
+            <div class="control-item"><kbd>SPACE / R1 / ○</kbd><span>EMP Smart Bomb</span></div>
+            <div class="control-item"><kbd>F / □</kbd><span>Auto-Fire</span></div>
+            <div class="control-item"><kbd>PS5 DUALSENSE</kbd><span>Haptics + D-Pad</span></div>
+          </div>
+
+          <div class="cta-row">
+            <button id="btn-deploy" type="button" class="btn-primary">DEPLOY SURVIVOR</button>
+          </div>
+          <div id="title-controller" class="title-controller hidden"></div>
+          <div id="title-best" class="title-best"></div>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="overlay-pause" class="overlay hidden">
+        <div class="panel compact-panel">
+          <div class="eyebrow">SIMULATION SUSPENDED</div>
+          <h2 class="panel-heading">PAUSED</h2>
+          <div class="cta-row">
+            <button id="btn-resume" type="button" class="btn-primary">RESUME</button>
+            <button id="btn-restart-pause" type="button" class="btn-secondary">NEW RUN</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Game Over Overlay -->
+      <section id="overlay-gameover" class="overlay hidden">
+        <div class="panel summary-panel">
+          <div id="go-badge" class="eyebrow">SIGNAL LOST // SURVIVOR DESTROYED</div>
+          <h2 class="panel-heading">RUN TERMINATED</h2>
+
+          <div class="summary-score-wrap">
+            <div class="hud-label">FINAL SCORE</div>
+            <div id="go-score" class="summary-score tabular">0</div>
+          </div>
+
+          <div class="summary-grid">
+            <div class="summary-stat">
+              <span class="stat-label">SURVIVED</span>
+              <strong id="go-time" class="tabular">00:00.0</strong>
+            </div>
+            <div class="summary-stat">
+              <span class="stat-label">SECTOR</span>
+              <strong id="go-sector" class="tabular">01</strong>
+            </div>
+            <div class="summary-stat">
+              <span class="stat-label">PEAK WEAPON</span>
+              <strong id="go-weapon">LV.1 SIDEARM</strong>
+            </div>
+            <div class="summary-stat">
+              <span class="stat-label">DESTROYED</span>
+              <strong id="go-kills" class="tabular">0</strong>
+            </div>
+            <div class="summary-stat">
+              <span class="stat-label">MAX MULT</span>
+              <strong id="go-mult" class="tabular">x1</strong>
+            </div>
+            <div class="summary-stat">
+              <span class="stat-label">RECORD</span>
+              <strong id="go-best" class="tabular">0</strong>
+            </div>
+          </div>
+
+          <div class="cta-row">
+            <button id="btn-rerun" type="button" class="btn-primary">RERUN [ENTER]</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

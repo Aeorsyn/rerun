@@ -1,0 +1,8 @@
+[package]
+name = "rerun-core"
+version = "0.1.0"
+edition = "2021"
+description = "Shared deterministic progression, weapon tiering, and endless wave pacing rules for RERUN desktop & mobile targets"
+
+[lib]
+crate-type = ["rlib"]

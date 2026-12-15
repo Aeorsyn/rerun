@@ -1,0 +1,3 @@
+[workspace]
+members = ["rerun-core"]
+resolver = "2"
