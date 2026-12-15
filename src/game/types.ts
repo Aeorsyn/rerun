@@ -65,6 +65,7 @@ export interface SurvivorMods {
 }
 
 export interface Player {
+  playerIndex: 1 | 2;
   x: number;
   y: number;
   vx: number;
@@ -94,6 +95,8 @@ export interface Player {
   bonusDroneTimer: number;
   magnetSurgeTimer: number;
   alive: boolean;
+  downed: boolean;
+  reviveProgress: number;
 }
 
 export interface Bullet {
@@ -229,6 +232,7 @@ export interface FloatingText {
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export interface RunSummary {
+  mode: 'SOLO' | 'CO-OP';
   score: number;
   bestScore: number;
   isNewBest: boolean;
@@ -238,10 +242,12 @@ export interface RunSummary {
   kills: number;
   maxMultiplier: number;
   survivalTime: number;
+  newlyUnlocked: string[];
 }
 
 export interface HudSnapshot {
   phase: GamePhase;
+  coopMode: boolean;
   score: number;
   bestScore: number;
   multiplier: number;
@@ -259,6 +265,11 @@ export interface HudSnapshot {
   maxShield: number;
   bombs: number;
   maxBombs: number;
+  p2Hp: number;
+  p2MaxHp: number;
+  p2Shield: number;
+  p2GunLevel: number;
+  p2Downed: boolean;
   dashReadyRatio: number;
   overclockRatio: number;
   dronesRatio: number;
@@ -268,6 +279,7 @@ export interface HudSnapshot {
   muted: boolean;
   controllerKind: 'none' | 'ps5' | 'xbox' | 'generic';
   pendingPerks: PerkDef[] | null;
+  perkTimeRatio: number;
   levelUpBanner: { title: string; subtitle: string; alpha: number } | null;
   summary: RunSummary | null;
 }

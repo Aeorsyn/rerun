@@ -1,5 +1,17 @@
 import './style.css';
+import {
+  HALOS,
+  KILL_FX,
+  TRAILS,
+  loadLifetimeStats,
+  type CosmeticItem,
+  type HaloId,
+  type KillFxId,
+  type TrailId,
+} from './game/cosmetics';
 import { RerunEngine } from './game/engine';
+import { fetchLeaderboard, loadCallsign, submitScore, type LeaderboardEntry } from './game/leaderboard';
+import type { RunSummary } from './game/types';
 
 function formatTime(sec: number): string {
   const mins = Math.floor(sec / 60);
@@ -20,6 +32,8 @@ function renderPips(container: HTMLElement, active: number, total: number, cls: 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const hudEl = document.getElementById('hud')!;
 const overlayTitle = document.getElementById('overlay-title')!;
+const overlayArmory = document.getElementById('overlay-armory')!;
+const overlayBoard = document.getElementById('overlay-board')!;
 const overlayPause = document.getElementById('overlay-pause')!;
 const overlayGameOver = document.getElementById('overlay-gameover')!;
 
@@ -34,6 +48,9 @@ const hudKills = document.getElementById('hud-kills')!;
 const hudHp = document.getElementById('hud-hp')!;
 const hudShield = document.getElementById('hud-shield')!;
 const hudBombs = document.getElementById('hud-bombs')!;
+const hudP2Row = document.getElementById('hud-p2-row')!;
+const hudP2Hp = document.getElementById('hud-p2-hp')!;
+const hudP2Lv = document.getElementById('hud-p2-lv')!;
 const hudDashBar = document.getElementById('hud-dash-bar') as HTMLElement;
 const hudGunLevel = document.getElementById('hud-gun-level')!;
 const hudGunName = document.getElementById('hud-gun-name')!;
@@ -45,6 +62,7 @@ const levelBannerTitle = document.getElementById('level-banner-title')!;
 const levelBannerSub = document.getElementById('level-banner-sub')!;
 
 const perkBar = document.getElementById('perk-bar')!;
+const perkTimerFill = document.getElementById('perk-timer-fill') as HTMLElement;
 const perkOptions = document.getElementById('perk-options')!;
 const touchActions = document.getElementById('touch-actions')!;
 
@@ -56,16 +74,22 @@ const titleController = document.getElementById('title-controller')!;
 const perkBarHeader = document.getElementById('perk-bar-header')!;
 const titleBest = document.getElementById('title-best')!;
 
+const inputCallsign = document.getElementById('input-callsign') as HTMLInputElement;
+const submitFeedback = document.getElementById('submit-feedback')!;
+const btnSubmitScore = document.getElementById('btn-submit-score') as HTMLButtonElement;
+inputCallsign.value = loadCallsign();
+
 let lastPerkKey = '';
+let lastSummary: RunSummary | null = null;
+let scoreSubmittedForRun = false;
 
 const engine = new RerunEngine(canvas, (hud) => {
   overlayTitle.classList.toggle('hidden', hud.phase !== 'title');
   overlayPause.classList.toggle('hidden', hud.phase !== 'paused');
   overlayGameOver.classList.toggle('hidden', hud.phase !== 'gameover');
   hudEl.classList.toggle('hidden', hud.phase === 'title');
-  canvas.classList.toggle('playing-cursor', hud.phase === 'playing' && !engine.input.isTouchDevice);
+  canvas.classList.toggle('playing-cursor', hud.phase === 'playing' && !engine.input.isTouchDevice && !hud.autoAim);
 
-  // PS5 DualSense / Gamepad connection badge
   const hasPad = hud.controllerKind !== 'none';
   const padLabel =
     hud.controllerKind === 'ps5'
@@ -77,13 +101,9 @@ const engine = new RerunEngine(canvas, (hud) => {
   hudController.classList.toggle('hidden', !hasPad);
   hudController.textContent = hud.controllerKind === 'ps5' ? 'PS5 DUALSENSE' : 'GAMEPAD';
   titleController.classList.toggle('hidden', !hasPad);
-  titleController.textContent = `${padLabel} — PRESS ✕ TO DEPLOY`;
+  titleController.textContent = `${padLabel}`;
 
-  if (hud.bestScore > 0) {
-    titleBest.textContent = `PERSONAL BEST: ${hud.bestScore.toLocaleString()}`;
-  } else {
-    titleBest.textContent = '';
-  }
+  titleBest.textContent = hud.bestScore > 0 ? `PERSONAL BEST: ${hud.bestScore.toLocaleString()}` : '';
 
   hudScore.textContent = hud.score.toLocaleString();
   hudBest.textContent = hud.bestScore.toLocaleString();
@@ -100,6 +120,12 @@ const engine = new RerunEngine(canvas, (hud) => {
   renderPips(hudBombs, hud.bombs, hud.maxBombs, 'bomb-on');
   hudDashBar.style.width = `${Math.round(hud.dashReadyRatio * 100)}%`;
 
+  hudP2Row.classList.toggle('hidden', !hud.coopMode);
+  if (hud.coopMode) {
+    renderPips(hudP2Hp, hud.p2Hp, hud.p2MaxHp, 'p2-hp-on');
+    hudP2Lv.textContent = hud.p2Downed ? 'DOWNED!' : `LV.${String(hud.p2GunLevel).padStart(2, '0')}`;
+  }
+
   hudGunLevel.textContent = `LV.${String(hud.gunLevel).padStart(2, '0')}`;
   hudGunName.textContent = hud.gunName;
   hudXpFill.style.width = `${Math.round(hud.xpRatio * 100)}%`;
@@ -112,9 +138,9 @@ const engine = new RerunEngine(canvas, (hud) => {
   btnMute.classList.toggle('active', !hud.muted);
 
   const buffs: string[] = [];
-  if (hud.overclockRatio > 0) buffs.push(`<span class="buff-tag" style="color:#f97316">OVERCLOCK ${Math.ceil(hud.overclockRatio * 10)}s</span>`);
-  if (hud.dronesRatio > 0) buffs.push(`<span class="buff-tag" style="color:#ec4899">DRONES ${Math.ceil(hud.dronesRatio * 14)}s</span>`);
-  if (hud.magnetRatio > 0) buffs.push(`<span class="buff-tag" style="color:#eab308">MAGNET ${Math.ceil(hud.magnetRatio * 7)}s</span>`);
+  if (hud.overclockRatio > 0) buffs.push(`<span class="buff-tag" style="color:#f97316">OC ${Math.ceil(hud.overclockRatio * 10)}s</span>`);
+  if (hud.dronesRatio > 0) buffs.push(`<span class="buff-tag" style="color:#ec4899">DRN ${Math.ceil(hud.dronesRatio * 14)}s</span>`);
+  if (hud.magnetRatio > 0) buffs.push(`<span class="buff-tag" style="color:#eab308">MAG ${Math.ceil(hud.magnetRatio * 7)}s</span>`);
   buffRow.innerHTML = buffs.join('');
 
   if (hud.levelUpBanner) {
@@ -126,12 +152,10 @@ const engine = new RerunEngine(canvas, (hud) => {
     levelBanner.classList.add('hidden');
   }
 
-  // Non-blocking Milestone Perk bar (with PS5 D-Pad hints when DualSense is connected)
   if (hud.pendingPerks && hud.phase === 'playing') {
+    perkTimerFill.style.width = `${Math.round(hud.perkTimeRatio * 100)}%`;
     perkBarHeader.textContent =
-      hud.controllerKind === 'ps5'
-        ? 'MILESTONE PERK READY — D-PAD [←] [↑] [→] OR CLICK'
-        : 'MILESTONE PERK READY — PRESS [1] [2] [3] OR CLICK';
+      hud.controllerKind === 'ps5' ? 'PERK READY — D-PAD [←] [↑] [→]' : 'PERK READY — [1] [2] [3]';
     const key = `${hud.controllerKind}|${hud.pendingPerks.map((p) => p.id).join('|')}`;
     if (key !== lastPerkKey) {
       lastPerkKey = key;
@@ -154,11 +178,16 @@ const engine = new RerunEngine(canvas, (hud) => {
 
   touchActions.classList.toggle('hidden', !engine.input.isTouchDevice || hud.phase !== 'playing');
 
-  if (hud.phase === 'gameover' && hud.summary) {
+  if (hud.phase === 'gameover' && hud.summary && hud.summary !== lastSummary) {
+    lastSummary = hud.summary;
+    scoreSubmittedForRun = false;
+    btnSubmitScore.disabled = false;
+    submitFeedback.textContent = '';
+
     const s = hud.summary;
     document.getElementById('go-badge')!.textContent = s.isNewBest
-      ? 'NEW PERSONAL RECORD // SIGNAL LOST'
-      : 'SIGNAL LOST // SURVIVOR DESTROYED';
+      ? `NEW PERSONAL RECORD (${s.mode}) // SIGNAL LOST`
+      : `SIGNAL LOST (${s.mode}) // SURVIVOR DESTROYED`;
     document.getElementById('go-score')!.textContent = s.score.toLocaleString();
     document.getElementById('go-time')!.textContent = formatTime(s.survivalTime);
     document.getElementById('go-sector')!.textContent = String(s.sector).padStart(2, '0');
@@ -166,10 +195,101 @@ const engine = new RerunEngine(canvas, (hud) => {
     document.getElementById('go-kills')!.textContent = s.kills.toLocaleString();
     document.getElementById('go-mult')!.textContent = `x${s.maxMultiplier}`;
     document.getElementById('go-best')!.textContent = s.bestScore.toLocaleString();
+
+    const unlocksEl = document.getElementById('go-unlocks')!;
+    if (s.newlyUnlocked.length > 0) {
+      unlocksEl.textContent = `ARMORY UNLOCKED: ${s.newlyUnlocked.join(' • ')}`;
+      unlocksEl.classList.remove('hidden');
+    } else {
+      unlocksEl.classList.add('hidden');
+    }
   }
 });
 
-// Helper to prevent clicked buttons from stealing keyboard focus (e.g. Space key)
+// ================= ARMORY MODAL =================
+function renderCosmeticList<T extends string>(
+  container: HTMLElement,
+  items: CosmeticItem<T>[],
+  equippedId: T,
+  onSelect: (id: T) => void
+): void {
+  const stats = loadLifetimeStats();
+  container.innerHTML = items
+    .map((item) => {
+      const unlocked = item.isUnlocked(stats);
+      const equipped = item.id === equippedId;
+      const cls = `cosmetic-card ${equipped ? 'equipped' : ''} ${!unlocked ? 'locked' : ''}`;
+      const status = equipped ? 'EQUIPPED' : unlocked ? 'SELECT' : `LOCKED: ${item.unlockLabel}`;
+      return `
+        <button type="button" class="${cls}" data-id="${item.id}" ${!unlocked ? 'disabled' : ''}>
+          <div class="cosmetic-top">
+            <span class="swatch" style="background:${item.previewColor};box-shadow:0 0 8px ${item.previewColor}"></span>
+            <span class="cosmetic-name">${item.name}</span>
+          </div>
+          <div class="cosmetic-desc">${item.desc}</div>
+          <div class="cosmetic-status">${status}</div>
+        </button>`;
+    })
+    .join('');
+
+  container.onclick = (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-id]');
+    if (!btn || btn.disabled) return;
+    onSelect(btn.dataset.id as T);
+    renderArmory();
+  };
+}
+
+function renderArmory(): void {
+  const stats = loadLifetimeStats();
+  const loadout = engine.getLoadout();
+  document.getElementById('armory-stats')!.innerHTML = `
+    <div class="armory-stat-box"><div class="stat-label">TOTAL KILLS</div><strong class="tabular">${stats.totalKills.toLocaleString()}</strong></div>
+    <div class="armory-stat-box"><div class="stat-label">BEST SCORE</div><strong class="tabular">${stats.bestScore.toLocaleString()}</strong></div>
+    <div class="armory-stat-box"><div class="stat-label">PEAK GUN</div><strong class="tabular">LV.${stats.bestGunLevel}</strong></div>
+    <div class="armory-stat-box"><div class="stat-label">BEST SECTOR</div><strong class="tabular">SEC ${stats.bestSector}</strong></div>
+  `;
+
+  renderCosmeticList<TrailId>(document.getElementById('armory-trails')!, TRAILS, loadout.trail, (id) => {
+    engine.setLoadout({ ...engine.getLoadout(), trail: id });
+  });
+  renderCosmeticList<KillFxId>(document.getElementById('armory-killfx')!, KILL_FX, loadout.killFx, (id) => {
+    engine.setLoadout({ ...engine.getLoadout(), killFx: id });
+  });
+  renderCosmeticList<HaloId>(document.getElementById('armory-halos')!, HALOS, loadout.halo, (id) => {
+    engine.setLoadout({ ...engine.getLoadout(), halo: id });
+  });
+}
+
+// ================= LEADERBOARD MODAL =================
+function renderBoardRows(entries: LeaderboardEntry[], online: boolean): void {
+  document.getElementById('board-status')!.textContent = online
+    ? 'GLOBAL ONLINE RANKINGS // LIVE SYNC'
+    : 'GLOBAL & LOCAL RANKINGS // OFFLINE CACHE';
+  document.getElementById('board-rows')!.innerHTML = entries
+    .map(
+      (e, idx) => `
+      <tr class="${e.isLocal ? 'is-local' : ''}">
+        <td>#${idx + 1}</td>
+        <td>${e.callsign}</td>
+        <td>${e.mode}</td>
+        <td>${String(e.sector).padStart(2, '0')}</td>
+        <td>LV.${e.gunLevel}</td>
+        <td>${formatTime(e.survivalTime)}</td>
+        <td class="score-col">${e.score.toLocaleString()}</td>
+      </tr>`
+    )
+    .join('');
+}
+
+async function openLeaderboard(): Promise<void> {
+  overlayBoard.classList.remove('hidden');
+  document.getElementById('board-rows')!.innerHTML = '<tr><td colspan="7">LOADING RANKINGS...</td></tr>';
+  const { entries, online } = await fetchLeaderboard();
+  renderBoardRows(entries, online);
+}
+
+// ================= BUTTON BINDINGS =================
 function bindHudButton(id: string, handler: () => void): void {
   const el = document.getElementById(id)!;
   el.addEventListener('click', () => {
@@ -178,10 +298,20 @@ function bindHudButton(id: string, handler: () => void): void {
   });
 }
 
-bindHudButton('btn-deploy', () => engine.startNewRun());
+bindHudButton('btn-deploy-solo', () => engine.startNewRun(false));
+bindHudButton('btn-deploy-coop', () => engine.startNewRun(true));
+bindHudButton('btn-open-armory', () => {
+  renderArmory();
+  overlayArmory.classList.remove('hidden');
+});
+bindHudButton('btn-close-armory', () => overlayArmory.classList.add('hidden'));
+bindHudButton('btn-open-board', () => void openLeaderboard());
+bindHudButton('btn-go-board', () => void openLeaderboard());
+bindHudButton('btn-close-board', () => overlayBoard.classList.add('hidden'));
+
 bindHudButton('btn-resume', () => engine.togglePause());
-bindHudButton('btn-restart-pause', () => engine.startNewRun());
-bindHudButton('btn-rerun', () => engine.startNewRun());
+bindHudButton('btn-restart-pause', () => engine.startNewRun(engine.isCoopMode()));
+bindHudButton('btn-rerun', () => engine.startNewRun(engine.isCoopMode()));
 bindHudButton('btn-autoaim', () => engine.input.toggleAutoAim());
 bindHudButton('btn-autofire', () => engine.input.toggleAutoFire());
 bindHudButton('btn-mute', () => {
@@ -189,6 +319,27 @@ bindHudButton('btn-mute', () => {
   engine.sound.toggleMute();
 });
 bindHudButton('btn-pause', () => engine.togglePause());
+
+document.getElementById('submit-score-form')!.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!lastSummary || scoreSubmittedForRun) return;
+  scoreSubmittedForRun = true;
+  btnSubmitScore.disabled = true;
+  submitFeedback.textContent = 'SUBMITTING...';
+
+  const res = await submitScore({
+    callsign: inputCallsign.value,
+    score: lastSummary.score,
+    sector: lastSummary.sector,
+    gunLevel: lastSummary.gunLevel,
+    mode: lastSummary.mode,
+    survivalTime: lastSummary.survivalTime,
+  });
+  submitFeedback.textContent = res.online
+    ? `POSTED ONLINE — GLOBAL RANK #${res.rank}`
+    : `SAVED TO LEADERBOARD — RANK #${res.rank}`;
+  renderBoardRows(res.entries, res.online);
+});
 
 document.getElementById('btn-touch-dash')!.addEventListener('touchstart', (e) => {
   e.preventDefault();
@@ -208,7 +359,7 @@ perkOptions.addEventListener('click', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyM') {
+  if (e.code === 'KeyM' && document.activeElement !== inputCallsign) {
     engine.sound.unlock();
     engine.sound.toggleMute();
   }

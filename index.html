@@ -11,7 +11,7 @@
     />
     <meta
       name="description"
-      content="RERUN is an endless neon-tactical top-down twin-stick survivor shooter inspired by Geometry Wars with 25+ evolving weapon tiers, warping spring-grid physics, and infinite escalation."
+      content="RERUN is an endless neon-tactical top-down twin-stick survivor shooter with 2P Co-op, unlockable custom FX, global leaderboard, PS5 DualSense haptics, and 25+ evolving weapon tiers."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -64,9 +64,14 @@
               <span class="vital-label">DASH</span>
               <div class="dash-bar"><div id="hud-dash-bar" class="dash-bar-fill"></div></div>
             </div>
+            <div id="hud-p2-row" class="vital-row p2-row hidden">
+              <span class="vital-label p2-tag">P2</span>
+              <div id="hud-p2-hp" class="pip-group"></div>
+              <span id="hud-p2-lv" class="p2-lv tabular">LV.01</span>
+            </div>
             <div class="hud-actions">
               <span id="hud-controller" class="controller-badge hidden">PS5 DUALSENSE</span>
-              <button id="btn-autoaim" type="button" class="hud-chip" title="Toggle Auto-Aim (C) — helpful on laptop trackpads">AIM: MAN</button>
+              <button id="btn-autoaim" type="button" class="hud-chip" title="Toggle Auto-Aim (C)">AIM: MAN</button>
               <button id="btn-autofire" type="button" class="hud-chip active" title="Toggle Auto-Fire (F / Square)">AUTO: ON</button>
               <button id="btn-mute" type="button" class="hud-chip" title="Toggle Audio (M)">SFX: ON</button>
               <button id="btn-pause" type="button" class="hud-chip" title="Pause (P / Options)">PAUSE</button>
@@ -74,16 +79,19 @@
           </section>
         </div>
 
-        <!-- Dynamic Level-up / Sector Banner -->
+        <!-- Compact, Non-Blocking Fast-Fading Banner (upper margin, never over center!) -->
         <div id="level-banner" class="level-banner hidden">
           <div id="level-banner-title" class="level-banner-title"></div>
           <div id="level-banner-sub" class="level-banner-sub"></div>
         </div>
 
-        <!-- Bottom Weapon Telemetry + Non-Blocking Perk Bar -->
+        <!-- Bottom Weapon Telemetry + Auto-Fading Perk Bar -->
         <div class="hud-bottom">
           <div id="perk-bar" class="perk-bar hidden" role="group" aria-label="Choose a survivor perk">
-            <div id="perk-bar-header" class="perk-bar-header">MILESTONE PERK READY — PRESS [1] [2] [3] OR CLICK</div>
+            <div class="perk-bar-top">
+              <span id="perk-bar-header" class="perk-bar-header">PERK READY — [1] [2] [3]</span>
+              <div class="perk-timer-track"><div id="perk-timer-fill" class="perk-timer-fill"></div></div>
+            </div>
             <div id="perk-options" class="perk-options"></div>
           </div>
 
@@ -93,7 +101,7 @@
             <div class="weapon-bar-head">
               <span id="hud-gun-level" class="gun-lv tabular">LV.01</span>
               <span id="hud-gun-name" class="gun-name">SIDEARM MK-I</span>
-              <span class="gun-hint">COLLECT GEOMS TO EVOLVE</span>
+              <span class="gun-hint">GEOMS EVOLVE WEAPON</span>
             </div>
             <div class="xp-track">
               <div id="hud-xp-fill" class="xp-fill"></div>
@@ -114,23 +122,90 @@
           <div class="eyebrow">ENDLESS TWIN-STICK SURVIVOR</div>
           <h1 class="brand-title">RERUN</h1>
           <p class="brand-copy">
-            No final wave. No safe corner. Evolve your weapon through 25+ escalating tiers and endless Overdrive until the grid consumes you.
+            No final wave. No safe corner. Evolve your weapon through 25+ tiers and endless Overdrive solo or in 2P Co-op.
           </p>
 
           <div class="controls-grid">
-            <div class="control-item"><kbd>WASD / L-STICK</kbd><span>Move</span></div>
-            <div class="control-item"><kbd>MOUSE / R-STICK / J</kbd><span>Aim &amp; Fire</span></div>
-            <div class="control-item"><kbd>SHIFT / L1 / ✕</kbd><span>Tactical Dash</span></div>
-            <div class="control-item"><kbd>SPACE / R1 / ○</kbd><span>EMP Smart Bomb</span></div>
-            <div class="control-item"><kbd>F / □</kbd><span>Auto-Fire</span></div>
-            <div class="control-item"><kbd>PS5 DUALSENSE</kbd><span>Haptics + D-Pad</span></div>
+            <div class="control-item"><kbd>WASD / L-STICK</kbd><span>P1 Move</span></div>
+            <div class="control-item"><kbd>MOUSE / IJKL / C</kbd><span>Aim / Auto-Aim</span></div>
+            <div class="control-item"><kbd>SHIFT / L1 / ✕</kbd><span>Dash</span></div>
+            <div class="control-item"><kbd>SPACE / R1 / ○</kbd><span>EMP Bomb</span></div>
+            <div class="control-item"><kbd>ARROWS / PAD 2</kbd><span>P2 Co-op</span></div>
+            <div class="control-item"><kbd>PS5 DUALSENSE</kbd><span>Full Haptics</span></div>
           </div>
 
+          <p class="laptop-tip">
+            Laptop touchpad locked while typing? Press <strong>C</strong> for Auto-Aim, aim with <strong>I J K L</strong>, or connect a <strong>PS5 DualSense</strong>.
+          </p>
+
           <div class="cta-row">
-            <button id="btn-deploy" type="button" class="btn-primary">DEPLOY SURVIVOR</button>
+            <button id="btn-deploy-solo" type="button" class="btn-primary">DEPLOY SOLO</button>
+            <button id="btn-deploy-coop" type="button" class="btn-amber">2P CO-OP</button>
+          </div>
+          <div class="cta-row secondary-row">
+            <button id="btn-open-armory" type="button" class="btn-secondary">ARMORY FX</button>
+            <button id="btn-open-board" type="button" class="btn-secondary">LEADERBOARD</button>
           </div>
           <div id="title-controller" class="title-controller hidden"></div>
           <div id="title-best" class="title-best"></div>
+        </div>
+      </section>
+
+      <!-- Armory Cosmetics Modal -->
+      <section id="overlay-armory" class="overlay hidden">
+        <div class="panel modal-panel">
+          <div class="modal-head">
+            <div>
+              <div class="eyebrow">SURVIVOR CUSTOMIZATION</div>
+              <h2 class="panel-heading">ARMORY FX</h2>
+            </div>
+            <button id="btn-close-armory" type="button" class="btn-secondary btn-sm">CLOSE</button>
+          </div>
+          <div id="armory-stats" class="armory-stats"></div>
+
+          <div class="armory-section">
+            <div class="armory-section-title">THRUSTER TRAIL</div>
+            <div id="armory-trails" class="cosmetic-grid"></div>
+          </div>
+
+          <div class="armory-section">
+            <div class="armory-section-title">KILL SHATTER FX</div>
+            <div id="armory-killfx" class="cosmetic-grid"></div>
+          </div>
+
+          <div class="armory-section">
+            <div class="armory-section-title">CHARACTER HALO</div>
+            <div id="armory-halos" class="cosmetic-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Online Global Leaderboard Modal -->
+      <section id="overlay-board" class="overlay hidden">
+        <div class="panel modal-panel">
+          <div class="modal-head">
+            <div>
+              <div id="board-status" class="eyebrow">GLOBAL RANKINGS</div>
+              <h2 class="panel-heading">LEADERBOARD</h2>
+            </div>
+            <button id="btn-close-board" type="button" class="btn-secondary btn-sm">CLOSE</button>
+          </div>
+          <div class="board-table-wrap">
+            <table class="board-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>CALLSIGN</th>
+                  <th>MODE</th>
+                  <th>SEC</th>
+                  <th>GUN</th>
+                  <th>TIME</th>
+                  <th>SCORE</th>
+                </tr>
+              </thead>
+              <tbody id="board-rows"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -156,6 +231,8 @@
             <div class="hud-label">FINAL SCORE</div>
             <div id="go-score" class="summary-score tabular">0</div>
           </div>
+
+          <div id="go-unlocks" class="go-unlocks hidden"></div>
 
           <div class="summary-grid">
             <div class="summary-stat">
@@ -184,8 +261,22 @@
             </div>
           </div>
 
+          <form id="submit-score-form" class="submit-row">
+            <input
+              id="input-callsign"
+              type="text"
+              maxlength="12"
+              placeholder="CALLSIGN"
+              autocomplete="off"
+              class="callsign-input"
+            />
+            <button id="btn-submit-score" type="submit" class="btn-secondary btn-sm">POST SCORE</button>
+          </form>
+          <div id="submit-feedback" class="submit-feedback"></div>
+
           <div class="cta-row">
             <button id="btn-rerun" type="button" class="btn-primary">RERUN [ENTER]</button>
+            <button id="btn-go-board" type="button" class="btn-secondary">LEADERBOARD</button>
           </div>
         </div>
       </section>

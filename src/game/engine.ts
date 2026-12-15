@@ -1,4 +1,5 @@
 import { SoundEngine } from './audio';
+import { loadLoadout, recordRunStats, saveLoadout, type LoadoutSelection } from './cosmetics';
 import { createEnemy, endlessThreatScale, renderEnemy, resetEnemyIds } from './enemies';
 import { SpringGrid } from './grid';
 import { InputManager } from './input';
@@ -26,6 +27,17 @@ import { createDefaultMods, getGunTier, rollMilestonePerks, xpRequiredForLevel }
 const WORLD_W = 2400;
 const WORLD_H = 1500;
 const BEST_SCORE_KEY = 'rerun_best_score_v1';
+const PERK_TIMEOUT_SEC = 8.5;
+
+interface GeomStreak {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
 
 export class RerunEngine {
   private canvas: HTMLCanvasElement;
@@ -35,6 +47,9 @@ export class RerunEngine {
   readonly sound: SoundEngine;
 
   private phase: GamePhase = 'title';
+  private coopMode = false;
+  private loadout: LoadoutSelection = loadLoadout();
+
   private rafId = 0;
   private lastFrameTs = 0;
   private viewW = window.innerWidth;
@@ -53,7 +68,7 @@ export class RerunEngine {
   private lastUsingStickAim = false;
 
   // Entities
-  private player!: Player;
+  private players: Player[] = [];
   private mods: SurvivorMods = createDefaultMods();
   private bullets: Bullet[] = [];
   private enemies: Enemy[] = [];
@@ -63,6 +78,7 @@ export class RerunEngine {
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
   private arcs: ArcBolt[] = [];
+  private streaks: GeomStreak[] = [];
   private texts: FloatingText[] = [];
 
   // Run telemetry
@@ -81,14 +97,14 @@ export class RerunEngine {
   private droneFireTimer = 0;
   private droneOrbitAngle = 0;
 
-  // Milestone perks & banners
+  // Milestone perks & fast-fading banners
   private pendingPerks: PerkDef[] | null = null;
+  private perkTimer = 0;
   private levelUpBanner: { title: string; subtitle: string; timer: number; maxTimer: number } | null = null;
   private summary: RunSummary | null = null;
   private hudEmitAccum = 0;
   private onHudUpdate: (hud: HudSnapshot) => void;
 
-  // Ambient title screen pulse timer
   private titlePulseTimer = 0;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (hud: HudSnapshot) => void) {
@@ -109,9 +125,26 @@ export class RerunEngine {
       // Ignore storage failures
     }
 
-    this.resetWorld();
+    this.resetWorld(false);
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
+  }
+
+  getLoadout(): LoadoutSelection {
+    return { ...this.loadout };
+  }
+
+  setLoadout(next: LoadoutSelection): void {
+    this.loadout = { ...next };
+    saveLoadout(this.loadout);
+  }
+
+  isCoopMode(): boolean {
+    return this.coopMode;
+  }
+
+  private get p1(): Player {
+    return this.players[0];
   }
 
   private handleResize = (): void => {
@@ -142,16 +175,17 @@ export class RerunEngine {
     window.removeEventListener('resize', this.handleResize);
   }
 
-  startNewRun(): void {
+  startNewRun(coop = this.coopMode): void {
     this.sound.unlock();
-    this.resetWorld();
+    this.coopMode = coop;
+    this.resetWorld(coop);
     this.phase = 'playing';
-    this.grid.applyExplosiveForce(this.player.x, this.player.y, 145, 340);
+    this.grid.applyExplosiveForce(WORLD_W * 0.5, WORLD_H * 0.5, 160, 360);
     this.shockwaves.push({
-      x: this.player.x,
-      y: this.player.y,
-      radius: 12,
-      maxRadius: 280,
+      x: WORLD_W * 0.5,
+      y: WORLD_H * 0.5,
+      radius: 14,
+      maxRadius: 300,
       life: 0.48,
       maxLife: 0.48,
       color: '#38bdf8',
@@ -177,39 +211,36 @@ export class RerunEngine {
     const perk = this.pendingPerks[index];
     perk.apply(this.mods);
     this.pendingPerks = null;
+    this.perkTimer = 0;
     this.sound.playPowerup();
     this.input.rumble(90, 0.35, 0.25);
-    this.texts.push({
-      x: this.player.x,
-      y: this.player.y - 34,
-      vy: -55,
-      text: perk.title,
-      color: perk.accent,
-      size: 16,
-      life: 1.35,
-      maxLife: 1.35,
-    });
-    this.grid.applyExplosiveForce(this.player.x, this.player.y, 95, 230);
+    this.pushCallout(this.p1.x, this.p1.y - 32, perk.title, perk.accent, 13);
+    this.grid.applyExplosiveForce(this.p1.x, this.p1.y, 95, 230);
     this.emitHud();
   }
 
-  private resetWorld(): void {
-    resetEnemyIds();
-    this.grid.reset();
-    this.mods = createDefaultMods();
-    this.bullets = [];
-    this.enemies = [];
-    this.geoms = [];
-    this.powerups = [];
-    this.casings = [];
-    this.particles = [];
-    this.shockwaves = [];
-    this.arcs = [];
-    this.texts = [];
+  private pushCallout(x: number, y: number, text: string, color: string, size = 12): void {
+    // Cap active floating callouts at 3 so they NEVER clog the view of enemies!
+    if (this.texts.length >= 3) {
+      this.texts.shift();
+    }
+    this.texts.push({
+      x,
+      y,
+      vy: -54,
+      text,
+      color,
+      size,
+      life: 0.85,
+      maxLife: 0.85,
+    });
+  }
 
-    this.player = {
-      x: WORLD_W * 0.5,
-      y: WORLD_H * 0.5,
+  private createPlayer(playerIndex: 1 | 2, x: number, y: number): Player {
+    return {
+      playerIndex,
+      x,
+      y,
       vx: 0,
       vy: 0,
       aimAngle: -Math.PI * 0.5,
@@ -237,10 +268,37 @@ export class RerunEngine {
       bonusDroneTimer: 0,
       magnetSurgeTimer: 0,
       alive: true,
+      downed: false,
+      reviveProgress: 0,
     };
+  }
 
-    this.camX = this.player.x;
-    this.camY = this.player.y;
+  private resetWorld(coop: boolean): void {
+    resetEnemyIds();
+    this.grid.reset();
+    this.mods = createDefaultMods();
+    this.bullets = [];
+    this.enemies = [];
+    this.geoms = [];
+    this.powerups = [];
+    this.casings = [];
+    this.particles = [];
+    this.shockwaves = [];
+    this.arcs = [];
+    this.streaks = [];
+    this.texts = [];
+
+    if (coop) {
+      this.players = [
+        this.createPlayer(1, WORLD_W * 0.5 - 64, WORLD_H * 0.5),
+        this.createPlayer(2, WORLD_W * 0.5 + 64, WORLD_H * 0.5),
+      ];
+    } else {
+      this.players = [this.createPlayer(1, WORLD_W * 0.5, WORLD_H * 0.5)];
+    }
+
+    this.camX = WORLD_W * 0.5;
+    this.camY = WORLD_H * 0.5;
     this.shakeTrauma = 0;
     this.hitStopTimer = 0;
     this.damageFlash = 0;
@@ -258,12 +316,13 @@ export class RerunEngine {
     this.powerupTimer = 12;
     this.droneFireTimer = 0;
     this.pendingPerks = null;
+    this.perkTimer = 0;
     this.levelUpBanner = null;
     this.summary = null;
   }
 
   private update(dt: number): void {
-    const inp = this.input.poll(this.camX, this.camY, this.viewW, this.viewH);
+    const inp = this.input.poll(this.camX, this.camY, this.viewW, this.viewH, this.coopMode);
     this.lastAimScreenX = inp.aimScreenX;
     this.lastAimScreenY = inp.aimScreenY;
     this.lastUsingStickAim = inp.usingStickAim;
@@ -271,9 +330,8 @@ export class RerunEngine {
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
     this.empFlash = Math.max(0, this.empFlash - dt * 2.2);
 
-    // Allow PS5 Cross (✕) / Options / Enter to start or restart directly
-    if (inp.confirmPressed && (this.phase === 'title' || this.phase === 'gameover')) {
-      this.startNewRun();
+    if (inp.confirmPressed && this.phase === 'gameover') {
+      this.startNewRun(this.coopMode);
       return;
     }
 
@@ -285,15 +343,15 @@ export class RerunEngine {
     if (this.phase === 'title') {
       this.titlePulseTimer -= dt;
       if (this.titlePulseTimer <= 0) {
-        this.titlePulseTimer = 1.4;
+        this.titlePulseTimer = 1.35;
         const rx = WORLD_W * 0.5 + (Math.random() - 0.5) * 680;
         const ry = WORLD_H * 0.5 + (Math.random() - 0.5) * 420;
-        this.grid.applyExplosiveForce(rx, ry, 110, 260);
+        this.grid.applyExplosiveForce(rx, ry, 115, 260);
         this.shockwaves.push({
           x: rx,
           y: ry,
           radius: 8,
-          maxRadius: 200,
+          maxRadius: 210,
           life: 0.72,
           maxLife: 0.72,
           color: Math.random() > 0.5 ? '#38bdf8' : '#f97316',
@@ -303,7 +361,6 @@ export class RerunEngine {
       }
       this.grid.update(dt);
       this.updateVfx(dt);
-      // Emit periodically so connecting a PS5 controller updates the title screen badge immediately
       this.hudEmitAccum += dt;
       if (this.hudEmitAccum >= 0.25) {
         this.hudEmitAccum = 0;
@@ -318,8 +375,17 @@ export class RerunEngine {
       return;
     }
 
-    if (this.pendingPerks && inp.perkChoice !== null) {
-      this.choosePerk(inp.perkChoice);
+    // Milestone Perk selection + auto-fade timeout so it never clogs screen
+    if (this.pendingPerks) {
+      if (inp.perkChoice !== null) {
+        this.choosePerk(inp.perkChoice);
+      } else {
+        this.perkTimer -= dt;
+        if (this.perkTimer <= 0) {
+          this.pendingPerks = null;
+          this.perkTimer = 0;
+        }
+      }
     }
 
     if (this.hitStopTimer > 0) {
@@ -333,14 +399,14 @@ export class RerunEngine {
       this.sector = newSector;
       this.levelUpBanner = {
         title: `SECTOR ${this.sector}`,
-        subtitle: `THREAT ESCALATING — NO END IN SIGHT`,
-        timer: 2.2,
-        maxTimer: 2.2,
+        subtitle: `THREAT ESCALATING`,
+        timer: 1.45,
+        maxTimer: 1.45,
       };
-      this.grid.applyExplosiveForce(this.player.x, this.player.y, 130, 360);
+      this.grid.applyExplosiveForce(this.camX, this.camY, 130, 360);
       this.shockwaves.push({
-        x: this.player.x,
-        y: this.player.y,
+        x: this.camX,
+        y: this.camY,
         radius: 16,
         maxRadius: 340,
         life: 0.5,
@@ -351,7 +417,43 @@ export class RerunEngine {
       });
     }
 
-    this.updatePlayer(dt, inp);
+    // Update P1
+    this.updateSinglePlayer(
+      this.players[0],
+      dt,
+      inp.moveX,
+      inp.moveY,
+      inp.aimWorldX,
+      inp.aimWorldY,
+      inp.aimStickX,
+      inp.aimStickY,
+      inp.usingStickAim,
+      inp.firing,
+      inp.dashPressed,
+      inp.bombPressed,
+      this.input.autoAim
+    );
+
+    // Update P2 in Co-op mode
+    if (this.coopMode && this.players[1]) {
+      this.updateSinglePlayer(
+        this.players[1],
+        dt,
+        inp.p2.moveX,
+        inp.p2.moveY,
+        this.players[1].x,
+        this.players[1].y,
+        inp.p2.aimStickX,
+        inp.p2.aimStickY,
+        inp.p2.usingStickAim,
+        inp.p2.firing,
+        inp.p2.dashPressed,
+        inp.p2.bombPressed,
+        !inp.p2.usingStickAim // P2 auto-aims smoothly when on shared keyboard!
+      );
+      this.updateCoopRevive(dt);
+    }
+
     this.updateWaveDirector(dt);
     this.updateBullets(dt);
     this.updateEnemies(dt);
@@ -372,9 +474,60 @@ export class RerunEngine {
     }
   }
 
-  private updatePlayer(dt: number, inp: ReturnType<InputManager['poll']>): void {
-    const p = this.player;
-    if (!p.alive) return;
+  private updateCoopRevive(dt: number): void {
+    if (this.players.length < 2) return;
+    const [a, b] = this.players;
+    const tryRevive = (downed: Player, rescuer: Player) => {
+      if (!downed.downed || !rescuer.alive || rescuer.downed) return;
+      const d = Math.hypot(downed.x - rescuer.x, downed.y - rescuer.y);
+      if (d < 85) {
+        downed.reviveProgress += dt / 2.2;
+        if (downed.reviveProgress >= 1) {
+          downed.downed = false;
+          downed.alive = true;
+          downed.hp = 2;
+          downed.shield = 1;
+          downed.invulnTimer = 2.0;
+          downed.reviveProgress = 0;
+          this.sound.playLevelUp();
+          this.grid.applyExplosiveForce(downed.x, downed.y, 240, 320);
+          this.shockwaves.push({
+            x: downed.x,
+            y: downed.y,
+            radius: 12,
+            maxRadius: 240,
+            life: 0.45,
+            maxLife: 0.45,
+            color: '#22c55e',
+            lineWidth: 4,
+            chromatic: true,
+          });
+          this.pushCallout(downed.x, downed.y - 30, `P${downed.playerIndex} REVIVED!`, '#22c55e', 13);
+        }
+      } else {
+        downed.reviveProgress = Math.max(0, downed.reviveProgress - dt * 0.25);
+      }
+    };
+    tryRevive(a, b);
+    tryRevive(b, a);
+  }
+
+  private updateSinglePlayer(
+    p: Player,
+    dt: number,
+    moveX: number,
+    moveY: number,
+    aimWorldX: number,
+    aimWorldY: number,
+    aimStickX: number,
+    aimStickY: number,
+    usingStickAim: boolean,
+    firing: boolean,
+    dashPressed: boolean,
+    bombPressed: boolean,
+    useAutoAim: boolean
+  ): void {
+    if (!p.alive || p.downed) return;
 
     p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     p.dashCooldown = Math.max(0, p.dashCooldown - dt);
@@ -386,26 +539,28 @@ export class RerunEngine {
     p.magnetSurgeTimer = Math.max(0, p.magnetSurgeTimer - dt);
 
     // Aiming (Stick -> Auto-Aim -> Mouse)
-    if (inp.usingStickAim) {
-      p.aimAngle = Math.atan2(inp.aimStickY, inp.aimStickX);
-    } else if (this.input.autoAim) {
-      const target = this.findNearestEnemy(p.x, p.y, 900);
+    if (usingStickAim) {
+      p.aimAngle = Math.atan2(aimStickY, aimStickX);
+    } else if (useAutoAim) {
+      const target = this.findNearestEnemy(p.x, p.y, 920);
       if (target) {
         p.aimAngle = Math.atan2(target.y - p.y, target.x - p.x);
+      } else if (Math.hypot(moveX, moveY) > 0.15) {
+        p.aimAngle = Math.atan2(moveY, moveX);
       }
     } else {
-      const dx = inp.aimWorldX - p.x;
-      const dy = inp.aimWorldY - p.y;
+      const dx = aimWorldX - p.x;
+      const dy = aimWorldY - p.y;
       if (dx * dx + dy * dy > 4) {
         p.aimAngle = Math.atan2(dy, dx);
       }
     }
 
-    // Tactical Dash (invulnerable warp impulse)
-    if (inp.dashPressed && p.dashCooldown <= 0 && p.dashTimer <= 0) {
-      const hasMove = Math.hypot(inp.moveX, inp.moveY) > 0.1;
-      p.dashDirX = hasMove ? inp.moveX : Math.cos(p.aimAngle);
-      p.dashDirY = hasMove ? inp.moveY : Math.sin(p.aimAngle);
+    // Tactical Dash
+    if (dashPressed && p.dashCooldown <= 0 && p.dashTimer <= 0) {
+      const hasMove = Math.hypot(moveX, moveY) > 0.1;
+      p.dashDirX = hasMove ? moveX : Math.cos(p.aimAngle);
+      p.dashDirY = hasMove ? moveY : Math.sin(p.aimAngle);
       const len = Math.hypot(p.dashDirX, p.dashDirY) || 1;
       p.dashDirX /= len;
       p.dashDirY /= len;
@@ -422,34 +577,21 @@ export class RerunEngine {
         maxRadius: 110,
         life: 0.24,
         maxLife: 0.24,
-        color: '#38bdf8',
+        color: this.getPlayerTrailColor(p),
         lineWidth: 2.5,
       });
     }
 
-    // Movement physics
+    // Movement
     const baseSpeed = 355 * this.mods.moveSpeedMult;
     if (p.dashTimer > 0) {
       p.dashTimer -= dt;
       p.vx = p.dashDirX * baseSpeed * 2.95;
       p.vy = p.dashDirY * baseSpeed * 2.95;
-      for (let i = 0; i < 2; i++) {
-        this.particles.push({
-          x: p.x + (Math.random() - 0.5) * 12,
-          y: p.y + (Math.random() - 0.5) * 12,
-          vx: -p.dashDirX * (100 + Math.random() * 80),
-          vy: -p.dashDirY * (100 + Math.random() * 80),
-          size: 3.5 + Math.random() * 2,
-          life: 0.26,
-          maxLife: 0.26,
-          color: i === 0 ? '#38bdf8' : '#e0f2fe',
-          drag: 0.88,
-          spark: true,
-        });
-      }
+      this.spawnTrailParticle(p, true);
     } else {
-      const targetVx = inp.moveX * baseSpeed;
-      const targetVy = inp.moveY * baseSpeed;
+      const targetVx = moveX * baseSpeed;
+      const targetVy = moveY * baseSpeed;
       const accel = 1 - Math.exp(-15 * dt);
       p.vx += (targetVx - p.vx) * accel;
       p.vy += (targetVy - p.vy) * accel;
@@ -461,41 +603,26 @@ export class RerunEngine {
     const speedMag = Math.hypot(p.vx, p.vy);
     if (speedMag > 25) {
       p.stridePhase += dt * (speedMag / 34);
-      // Subtle thruster exhaust motes when sprinting
-      if (Math.random() < 0.45 && this.particles.length < 560) {
-        const moveAng = Math.atan2(p.vy, p.vx);
-        this.particles.push({
-          x: p.x - Math.cos(moveAng) * 12 + (Math.random() - 0.5) * 6,
-          y: p.y - Math.sin(moveAng) * 12 + (Math.random() - 0.5) * 6,
-          vx: -p.vx * 0.28 + (Math.random() - 0.5) * 35,
-          vy: -p.vy * 0.28 + (Math.random() - 0.5) * 35,
-          size: 2.2,
-          life: 0.2,
-          maxLife: 0.2,
-          color: p.overclockTimer > 0 ? '#f97316' : '#38bdf8',
-          drag: 0.9,
-          spark: false,
-        });
+      if (Math.random() < 0.55 && this.particles.length < 620) {
+        this.spawnTrailParticle(p, false);
       }
     }
 
-    // Smart Bomb (EMP Nova)
-    if (inp.bombPressed && p.bombs > 0) {
-      this.detonateSmartBomb();
+    if (bombPressed && p.bombs > 0) {
+      this.detonateSmartBomb(p);
     }
 
-    // Firing evolving weapon
     const tier = getGunTier(p.gunLevel);
-    if (inp.firing && p.fireCooldown <= 0) {
-      this.firePlayerWeapon(tier);
+    if (firing && p.fireCooldown <= 0) {
+      this.firePlayerWeapon(p, tier);
       const overclockMult = p.overclockTimer > 0 ? 1.65 : 1;
       p.fireCooldown = 1 / (tier.fireRate * this.mods.fireRateMult * overclockMult);
     }
 
-    // Orbital Sentinel Drones (from Gun Tier 15+ or Drone Powerup)
+    // Orbital Sentinel Drones
     const totalDrones = tier.orbitalDrones + (p.bonusDroneTimer > 0 ? 2 : 0);
     if (totalDrones > 0) {
-      this.droneOrbitAngle += dt * 2.5;
+      this.droneOrbitAngle += dt * (2.5 / this.players.length);
       this.droneFireTimer -= dt;
       if (this.droneFireTimer <= 0 && this.enemies.length > 0) {
         this.droneFireTimer = 0.26;
@@ -524,13 +651,51 @@ export class RerunEngine {
     }
   }
 
-  private firePlayerWeapon(tier: ReturnType<typeof getGunTier>): void {
-    const p = this.player;
+  private getPlayerTrailColor(p: Player): string {
+    if (p.playerIndex === 2) return '#f97316';
+    switch (this.loadout.trail) {
+      case 'solar':
+        return '#f97316';
+      case 'emerald':
+        return '#10b981';
+      case 'prism':
+        return `hsl(${(this.survivalTime * 220) % 360}, 100%, 64%)`;
+      case 'crimson':
+        return '#f43f5e';
+      case 'void':
+        return '#facc15';
+      default:
+        return '#38bdf8';
+    }
+  }
+
+  private spawnTrailParticle(p: Player, dashing: boolean): void {
+    const color = this.getPlayerTrailColor(p);
+    const moveAng = Math.atan2(p.vy, p.vx);
+    const count = dashing ? 2 : 1;
+    for (let i = 0; i < count; i++) {
+      const isSpark = dashing || this.loadout.trail === 'crimson' || this.loadout.trail === 'prism';
+      this.particles.push({
+        x: p.x - Math.cos(moveAng) * 11 + (Math.random() - 0.5) * 8,
+        y: p.y - Math.sin(moveAng) * 11 + (Math.random() - 0.5) * 8,
+        vx: -p.vx * (dashing ? 0.38 : 0.24) + (Math.random() - 0.5) * 45,
+        vy: -p.vy * (dashing ? 0.38 : 0.24) + (Math.random() - 0.5) * 45,
+        size: dashing ? 3.8 : this.loadout.trail === 'emerald' ? 4.2 : 2.5,
+        life: dashing ? 0.28 : 0.24,
+        maxLife: dashing ? 0.28 : 0.24,
+        color: this.loadout.trail === 'void' && i % 2 === 1 ? '#ffffff' : color,
+        drag: 0.89,
+        spark: isSpark,
+      });
+    }
+  }
+
+  private firePlayerWeapon(p: Player, tier: ReturnType<typeof getGunTier>): void {
     p.shotCounter++;
     p.recoil = 6.0;
     p.muzzleFlash = 1.0;
     this.sound.playShot(tier.level, p.overclockTimer > 0);
-    if (p.shotCounter % 2 === 0) {
+    if (p.playerIndex === 1 && p.shotCounter % 2 === 0) {
       this.input.rumble(26, 0.12 + Math.min(0.18, tier.level * 0.006), 0.04);
     }
 
@@ -539,8 +704,8 @@ export class RerunEngine {
     const muzzleDist = 22;
     const baseX = p.x + Math.cos(p.aimAngle) * muzzleDist;
     const baseY = p.y + Math.sin(p.aimAngle) * muzzleDist;
+    const hue = p.playerIndex === 2 ? (tier.accentHue + 165) % 360 : tier.accentHue;
 
-    // Primary barrels
     for (let i = 0; i < tier.barrels; i++) {
       const frac = tier.barrels === 1 ? 0 : i / (tier.barrels - 1) - 0.5;
       const angle = p.aimAngle + frac * totalSpread;
@@ -556,11 +721,10 @@ export class RerunEngine {
         chainArcs: tier.chainArcs,
         singularity: tier.singularityPull,
         prismSplit: tier.prismSplit,
-        hue: tier.accentHue,
+        hue,
       });
     }
 
-    // Twin side-pods (Tier 9+)
     if (tier.sidePods && p.shotCounter % 2 === 0) {
       for (const side of [-1, 1]) {
         const a = p.aimAngle + side * 0.62;
@@ -574,12 +738,11 @@ export class RerunEngine {
           chainArcs: 0,
           singularity: false,
           prismSplit: false,
-          hue: (tier.accentHue + 35) % 360,
+          hue: (hue + 35) % 360,
         });
       }
     }
 
-    // Rear guard twin cannons (Tier 10+)
     if (tier.rearGuard && p.shotCounter % 2 === 0) {
       for (const offset of [-0.14, 0.14]) {
         const a = p.aimAngle + Math.PI + offset;
@@ -593,12 +756,11 @@ export class RerunEngine {
           chainArcs: 0,
           singularity: false,
           prismSplit: false,
-          hue: (tier.accentHue + 180) % 360,
+          hue: (hue + 180) % 360,
         });
       }
     }
 
-    // Homing micro-missiles (Tier 11+)
     if (tier.homingMissiles > 0 && p.shotCounter % 4 === 0) {
       for (let m = 0; m < tier.homingMissiles; m++) {
         const spread = (m - (tier.homingMissiles - 1) * 0.5) * 0.48;
@@ -618,7 +780,6 @@ export class RerunEngine {
       }
     }
 
-    // Eject glowing brass/plasma shell casing laterally
     if (this.casings.length < 110) {
       const ejectAngle = p.aimAngle + Math.PI * 0.55 + (Math.random() - 0.5) * 0.45;
       const ejectSpeed = 95 + Math.random() * 90;
@@ -631,11 +792,10 @@ export class RerunEngine {
         vAngle: (Math.random() - 0.5) * 24,
         life: 0.75,
         maxLife: 0.75,
-        hue: tier.level >= 10 ? tier.accentHue : 42,
+        hue: tier.level >= 10 ? hue : 42,
       });
     }
 
-    // Subtle grid impulse on heavy gun tiers
     if (tier.level >= 5 && p.shotCounter % 2 === 0) {
       this.grid.applyExplosiveForce(baseX, baseY, 16 + Math.min(tier.level, 25), 95);
     }
@@ -686,8 +846,7 @@ export class RerunEngine {
     });
   }
 
-  private detonateSmartBomb(): void {
-    const p = this.player;
+  private detonateSmartBomb(p: Player): void {
     p.bombs--;
     p.invulnTimer = Math.max(p.invulnTimer, 0.9);
     const radius = 640 * this.mods.bombRadiusMult;
@@ -721,10 +880,8 @@ export class RerunEngine {
       lineWidth: 3.5,
     });
 
-    // Clear enemy projectiles
     this.bullets = this.bullets.filter((b) => !b.fromEnemy);
 
-    // Obliterate enemies within EMP blast
     const survivors: Enemy[] = [];
     for (const e of this.enemies) {
       const dist = Math.hypot(e.x - p.x, e.y - p.y);
@@ -745,12 +902,12 @@ export class RerunEngine {
   }
 
   private updateWaveDirector(dt: number): void {
-    const threat = endlessThreatScale(this.survivalTime);
-    const maxEnemies = Math.min(210, Math.floor(26 + this.survivalTime * 0.65));
+    const threat = endlessThreatScale(this.survivalTime) * (this.coopMode ? 1.25 : 1);
+    const maxEnemies = Math.min(230, Math.floor((this.coopMode ? 36 : 26) + this.survivalTime * 0.7));
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-      const batch = Math.min(8, 1 + Math.floor(threat * 1.15));
+      const batch = Math.min(9, 1 + Math.floor(threat * 1.15));
       for (let i = 0; i < batch; i++) {
         const kind = this.pickEnemyKind(this.survivalTime);
         const pos = this.pickSafeSpawnPos(240);
@@ -760,10 +917,9 @@ export class RerunEngine {
           this.enemies.push(createEnemy(kind, pos.x, pos.y, threat));
         }
       }
-      this.spawnTimer = Math.max(0.24, 1.35 / Math.pow(threat, 0.72));
+      this.spawnTimer = Math.max(0.22, 1.32 / Math.pow(threat, 0.72));
     }
 
-    // Classic Geometry Wars perimeter ambush swarms
     this.ambushTimer -= dt;
     if (this.ambushTimer <= 0 && this.enemies.length < maxEnemies) {
       this.ambushTimer = Math.max(10, 22 - this.sector * 0.9);
@@ -781,19 +937,9 @@ export class RerunEngine {
         const oy = (Math.random() - 0.5) * 140;
         this.enemies.push(createEnemy(kind, c.x + ox, c.y + oy, threat));
       }
-      this.texts.push({
-        x: this.player.x,
-        y: this.player.y - 54,
-        vy: -30,
-        text: 'PERIMETER SWARM DETECTED',
-        color: '#f97316',
-        size: 14,
-        life: 1.6,
-        maxLife: 1.6,
-      });
+      this.pushCallout(this.camX, this.camY - 64, 'PERIMETER SWARM', '#f97316', 13);
     }
 
-    // Elite Dreadnought & Gravity Well spawns
     this.dreadnoughtTimer -= dt;
     if (this.dreadnoughtTimer <= 0) {
       this.dreadnoughtTimer = Math.max(18, 36 - this.sector * 1.4);
@@ -805,7 +951,6 @@ export class RerunEngine {
       }
     }
 
-    // Live Arena Powerup Drops (pure arcade flow)
     this.powerupTimer -= dt;
     if (this.powerupTimer <= 0 && this.powerups.length < 4) {
       this.powerupTimer = 14 + Math.random() * 8;
@@ -844,8 +989,7 @@ export class RerunEngine {
   private spawnSnake(x: number, y: number, threat: number): void {
     const head = createEnemy('snakeHead', x, y, threat);
     this.enemies.push(head);
-    const segments = 6;
-    for (let i = 1; i <= segments; i++) {
+    for (let i = 1; i <= 6; i++) {
       const seg = createEnemy('snakeBody', x - i * 16, y, threat, head.id);
       seg.stateTimer = i;
       this.enemies.push(seg);
@@ -858,15 +1002,34 @@ export class RerunEngine {
     this.powerups.push({ x, y, kind, life: 18, pulse: 0 });
   }
 
-  private pickSafeSpawnPos(minDistFromPlayer: number): { x: number; y: number } {
+  private pickSafeSpawnPos(minDist: number): { x: number; y: number } {
     for (let attempt = 0; attempt < 12; attempt++) {
       const x = 70 + Math.random() * (WORLD_W - 140);
       const y = 70 + Math.random() * (WORLD_H - 140);
-      if (Math.hypot(x - this.player.x, y - this.player.y) >= minDistFromPlayer) {
-        return { x, y };
+      let ok = true;
+      for (const p of this.players) {
+        if (Math.hypot(x - p.x, y - p.y) < minDist) {
+          ok = false;
+          break;
+        }
       }
+      if (ok) return { x, y };
     }
     return { x: 100, y: 100 };
+  }
+
+  private nearestActivePlayer(x: number, y: number): Player {
+    let best = this.players[0];
+    let bestD2 = Infinity;
+    for (const p of this.players) {
+      if (!p.alive || p.downed) continue;
+      const d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = p;
+      }
+    }
+    return best;
   }
 
   private updateBullets(dt: number): void {
@@ -898,7 +1061,6 @@ export class RerunEngine {
         if (b.trail.length > (b.homing ? 9 : 5)) b.trail.shift();
       }
 
-      // Wall collision & ricochet
       let bounced = false;
       if (b.x < 6 || b.x > WORLD_W - 6) {
         if (b.ricochetLeft > 0) {
@@ -929,19 +1091,18 @@ export class RerunEngine {
       }
 
       if (b.fromEnemy) {
-        if (
-          this.player.alive &&
-          this.player.invulnTimer <= 0 &&
-          Math.hypot(b.x - this.player.x, b.y - this.player.y) < b.radius + this.player.radius
-        ) {
-          this.damagePlayer();
-          continue;
+        let hitPlayer = false;
+        for (const p of this.players) {
+          if (p.alive && !p.downed && p.invulnTimer <= 0 && Math.hypot(b.x - p.x, b.y - p.y) < b.radius + p.radius) {
+            this.damagePlayer(p);
+            hitPlayer = true;
+            break;
+          }
         }
-        nextBullets.push(b);
+        if (!hitPlayer) nextBullets.push(b);
         continue;
       }
 
-      // Hit check against enemies
       let consumed = false;
       for (const e of this.enemies) {
         if (e.spawnTimer > 0 || e.hp <= 0 || b.hitIds.has(e.id)) continue;
@@ -957,15 +1118,10 @@ export class RerunEngine {
 
           this.spawnImpactSparks(b.x, b.y, b.hue, b.isCrit ? 7 : 3);
 
-          if (b.singularity) {
-            this.grid.applyImplosiveForce(b.x, b.y, 48, 135);
-          }
+          if (b.singularity) this.grid.applyImplosiveForce(b.x, b.y, 48, 135);
+          if (b.chainArcs > 0) this.triggerChainLightning(e, b.damage * 0.55, b.chainArcs);
 
-          if (b.chainArcs > 0) {
-            this.triggerChainLightning(e, b.damage * 0.55, b.chainArcs);
-          }
-
-          if (b.prismSplit && nextBullets.length < 340) {
+          if (b.prismSplit && nextBullets.length < 360) {
             b.prismSplit = false;
             for (const off of [-0.55, 0.55]) {
               const na = b.angle + off;
@@ -1028,17 +1184,11 @@ export class RerunEngine {
     }
 
     if (pts.length > 1) {
-      this.arcs.push({
-        points: pts,
-        life: 0.16,
-        maxLife: 0.16,
-        color: '#38bdf8',
-      });
+      this.arcs.push({ points: pts, life: 0.16, maxLife: 0.16, color: '#38bdf8' });
     }
   }
 
   private updateEnemies(dt: number): void {
-    const p = this.player;
     const headMap = new Map<number, Enemy>();
     for (const e of this.enemies) {
       if (e.kind === 'snakeHead' && e.hp > 0) headMap.set(e.id, e);
@@ -1047,7 +1197,8 @@ export class RerunEngine {
     const wells = this.enemies.filter((e) => e.kind === 'gravityWell' && e.spawnTimer <= 0 && e.hp > 0);
     for (const w of wells) {
       this.grid.applyImplosiveForce(w.x, w.y, 28, 270);
-      if (p.alive) {
+      for (const p of this.players) {
+        if (!p.alive || p.downed) continue;
         const dx = w.x - p.x;
         const dy = w.y - p.y;
         const d = Math.hypot(dx, dy);
@@ -1077,8 +1228,9 @@ export class RerunEngine {
         continue;
       }
 
-      const toPx = p.x - e.x;
-      const toPy = p.y - e.y;
+      const targetP = this.nearestActivePlayer(e.x, e.y);
+      const toPx = targetP.x - e.x;
+      const toPy = targetP.y - e.y;
       const distToP = Math.hypot(toPx, toPy) || 1;
       const dirPx = toPx / distToP;
       const dirPy = toPy / distToP;
@@ -1218,10 +1370,12 @@ export class RerunEngine {
         }
       }
 
-      if (p.alive && p.invulnTimer <= 0) {
-        const hitDist = e.radius + p.radius - 3;
-        if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < hitDist * hitDist) {
-          this.damagePlayer();
+      for (const p of this.players) {
+        if (p.alive && !p.downed && p.invulnTimer <= 0) {
+          const hitDist = e.radius + p.radius - 3;
+          if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < hitDist * hitDist) {
+            this.damagePlayer(p);
+          }
         }
       }
 
@@ -1235,27 +1389,29 @@ export class RerunEngine {
     this.kills++;
     const pts = e.scoreValue * this.multiplier;
     this.score += pts;
-    if (this.score > this.bestScore) {
-      this.bestScore = this.score;
-    }
+    if (this.score > this.bestScore) this.bestScore = this.score;
 
     const heavy = e.kind === 'dreadnought' || e.kind === 'gravityWell' || e.kind === 'splitter';
     this.sound.playEnemyKill(heavy);
     this.grid.applyExplosiveForce(e.x, e.y, heavy ? 220 : 88, heavy ? 280 : 155);
 
-    if (heavy) {
-      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.38);
-      this.input.rumble(180, 0.55, 0.65);
+    // Custom Kill FX from Armory!
+    const kfx = this.loadout.killFx;
+    if (heavy || kfx === 'rings') {
+      if (heavy) {
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.38);
+        this.input.rumble(180, 0.55, 0.65);
+      }
       this.shockwaves.push({
         x: e.x,
         y: e.y,
         radius: 10,
-        maxRadius: e.kind === 'dreadnought' ? 250 : 165,
-        life: 0.42,
-        maxLife: 0.42,
+        maxRadius: heavy ? (e.kind === 'dreadnought' ? 250 : 165) : 78,
+        life: heavy ? 0.42 : 0.28,
+        maxLife: heavy ? 0.42 : 0.28,
         color: e.color,
-        lineWidth: 3.5,
-        chromatic: e.kind === 'dreadnought' || e.kind === 'gravityWell',
+        lineWidth: heavy ? 3.5 : 2.2,
+        chromatic: heavy || kfx === 'rings',
       });
     } else {
       this.shockwaves.push({
@@ -1270,9 +1426,26 @@ export class RerunEngine {
       });
     }
 
-    // Additive neon shatter bursts
-    const count = heavy ? 36 : 16;
-    for (let i = 0; i < count && this.particles.length < 560; i++) {
+    if (kfx === 'starburst') {
+      for (let i = 0; i < 8 && this.particles.length < 620; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        this.particles.push({
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(a) * 380,
+          vy: Math.sin(a) * 380,
+          size: 3.4,
+          life: 0.32,
+          maxLife: 0.32,
+          color: i % 2 === 0 ? '#ffffff' : e.color,
+          drag: 0.87,
+          spark: true,
+        });
+      }
+    }
+
+    const count = heavy ? 36 : kfx === 'shatter' ? 22 : 16;
+    for (let i = 0; i < count && this.particles.length < 620; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (heavy ? 180 : 125) + Math.random() * (heavy ? 360 : 230);
       this.particles.push({
@@ -1280,16 +1453,15 @@ export class RerunEngine {
         y: e.y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 2.2 + Math.random() * 3.0,
-        life: 0.35 + Math.random() * 0.4,
-        maxLife: 0.75,
+        size: kfx === 'shatter' ? 3.2 : 2.2 + Math.random() * 2.8,
+        life: 0.35 + Math.random() * 0.38,
+        maxLife: 0.73,
         color: i % 3 === 0 ? '#ffffff' : e.color,
         drag: 0.92,
-        spark: true,
+        spark: kfx !== 'shatter',
       });
     }
 
-    // Drop magnetized Geoms
     for (let g = 0; g < e.geomCount && this.geoms.length < 280; g++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 60 + Math.random() * 140;
@@ -1325,9 +1497,8 @@ export class RerunEngine {
     }
   }
 
-  private damagePlayer(): void {
-    const p = this.player;
-    if (p.invulnTimer > 0 || !p.alive) return;
+  private damagePlayer(p: Player): void {
+    if (p.invulnTimer > 0 || !p.alive || p.downed) return;
 
     if (p.shield > 0) {
       p.shield--;
@@ -1347,28 +1518,33 @@ export class RerunEngine {
         lineWidth: 4,
         chromatic: true,
       });
-      this.texts.push({
-        x: p.x,
-        y: p.y - 30,
-        vy: -50,
-        text: 'AEGIS SHIELD ABSORBED',
-        color: '#38bdf8',
-        size: 14,
-        life: 1.1,
-        maxLife: 1.1,
-      });
+      this.pushCallout(p.x, p.y - 28, 'SHIELD ABSORBED', '#38bdf8', 12);
       this.pushBackEnemies(p.x, p.y, 280);
       this.emitHud();
       return;
     }
 
     p.hp--;
-    this.damageFlash = 0.7;
-    this.multiplier = Math.max(1, Math.floor(this.multiplier * 0.6));
+    this.damageFlash = 0.65;
+    this.multiplier = Math.max(1, Math.floor(this.multiplier * 0.65));
     this.multiplierGeoms = 0;
 
     if (p.hp <= 0) {
+      // In Co-op, if partner is still standing, enter Revive Beacon state!
+      const partnerStanding = this.coopMode && this.players.some((other) => other !== p && other.alive && !other.downed);
+      if (partnerStanding) {
+        p.downed = true;
+        p.reviveProgress = 0;
+        this.sound.playPlayerDamage(true);
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.75);
+        this.grid.applyExplosiveForce(p.x, p.y, 320, 360);
+        this.pushCallout(p.x, p.y - 32, `P${p.playerIndex} DOWN — STAND IN RING TO REVIVE`, '#f43f5e', 13);
+        this.emitHud();
+        return;
+      }
+
       p.alive = false;
+      p.downed = true;
       this.sound.playPlayerDamage(true);
       this.input.rumble(520, 1.0, 1.0);
       this.shakeTrauma = 1.0;
@@ -1450,8 +1626,17 @@ export class RerunEngine {
       // Ignore storage failures
     }
 
-    const tier = getGunTier(this.player.gunLevel);
+    const maxGunLv = Math.max(...this.players.map((pl) => pl.gunLevel));
+    const tier = getGunTier(maxGunLv);
+    const { newlyUnlocked } = recordRunStats({
+      kills: this.kills,
+      score: this.score,
+      gunLevel: tier.level,
+      sector: this.sector,
+    });
+
     this.summary = {
+      mode: this.coopMode ? 'CO-OP' : 'SOLO',
       score: this.score,
       bestScore: Math.max(this.bestScore, this.score),
       isNewBest,
@@ -1461,21 +1646,21 @@ export class RerunEngine {
       kills: this.kills,
       maxMultiplier: this.maxMultiplier,
       survivalTime: this.survivalTime,
+      newlyUnlocked,
     };
     this.phase = 'gameover';
     this.emitHud();
   }
 
   private updateGeomsAndPowerups(dt: number): void {
-    const p = this.player;
-    const magRadius = (p.magnetSurgeTimer > 0 ? 3000 : 195) * this.mods.magnetRadiusMult;
-
     const nextGeoms: Geom[] = [];
     for (const g of this.geoms) {
       g.life -= dt;
       if (g.life <= 0) continue;
       g.angle += dt * 4.5;
 
+      const p = this.nearestActivePlayer(g.x, g.y);
+      const magRadius = (p.magnetSurgeTimer > 0 ? 3000 : 195) * this.mods.magnetRadiusMult;
       const dx = p.x - g.x;
       const dy = p.y - g.y;
       const d = Math.hypot(dx, dy);
@@ -1494,7 +1679,7 @@ export class RerunEngine {
       g.y += g.vy * dt;
 
       if (d < p.radius + 14) {
-        this.collectGeom(g);
+        this.collectGeom(p, g);
         continue;
       }
       nextGeoms.push(g);
@@ -1506,18 +1691,34 @@ export class RerunEngine {
       pu.life -= dt;
       pu.pulse += dt * 5;
       if (pu.life <= 0) continue;
-      if (Math.hypot(p.x - pu.x, p.y - pu.y) < p.radius + 22) {
-        this.collectPowerup(pu);
-        continue;
+      let picked = false;
+      for (const p of this.players) {
+        if (p.alive && !p.downed && Math.hypot(p.x - pu.x, p.y - pu.y) < p.radius + 22) {
+          this.collectPowerup(p, pu);
+          picked = true;
+          break;
+        }
       }
-      nextPowerups.push(pu);
+      if (!picked) nextPowerups.push(pu);
     }
     this.powerups = nextPowerups;
   }
 
-  private collectGeom(g: Geom): void {
-    const p = this.player;
+  private collectGeom(p: Player, g: Geom): void {
     this.sound.playGeomPickup();
+
+    // Eye candy: crisp neon absorption streamline
+    if (this.streaks.length < 36) {
+      this.streaks.push({
+        x1: g.x,
+        y1: g.y,
+        x2: p.x,
+        y2: p.y,
+        life: 0.14,
+        maxLife: 0.14,
+        color: `hsl(${g.hue}, 100%, 70%)`,
+      });
+    }
 
     this.multiplierGeoms += g.value;
     const needed = 10 + Math.floor(this.multiplier * 1.6);
@@ -1548,13 +1749,14 @@ export class RerunEngine {
         chromatic: true,
       });
       this.levelUpBanner = {
-        title: `GUN LV.${tier.level} — ${tier.name}`,
+        title: `${this.coopMode ? `P${p.playerIndex} ` : ''}LV.${tier.level} ${tier.name}`,
         subtitle: this.describeTierUnlock(tier),
-        timer: 2.3,
-        maxTimer: 2.3,
+        timer: 1.45,
+        maxTimer: 1.45,
       };
       if (p.gunLevel % 4 === 0 && !this.pendingPerks) {
         this.pendingPerks = rollMilestonePerks();
+        this.perkTimer = PERK_TIMEOUT_SEC;
       }
       this.emitHud();
     }
@@ -1567,11 +1769,10 @@ export class RerunEngine {
     if (tier.homingMissiles > 0) tags.push(`${tier.homingMissiles}x MISSILES`);
     if (tier.chainArcs > 0) tags.push(`ARC x${tier.chainArcs}`);
     if (tier.orbitalDrones > 0) tags.push(`${tier.orbitalDrones} DRONES`);
-    return tags.slice(0, 4).join('  •  ');
+    return tags.slice(0, 4).join(' • ');
   }
 
-  private collectPowerup(pu: PowerupDrop): void {
-    const p = this.player;
+  private collectPowerup(p: Player, pu: PowerupDrop): void {
     this.sound.playPowerup();
     this.input.rumble(120, 0.4, 0.35);
     this.grid.applyExplosiveForce(pu.x, pu.y, 130, 230);
@@ -1581,41 +1782,32 @@ export class RerunEngine {
     switch (pu.kind) {
       case 'overclock':
         p.overclockTimer = 10;
-        label = 'OVERCLOCK +65% FIRE RATE';
+        label = 'OVERCLOCK';
         color = '#f97316';
         break;
       case 'shield':
         p.shield = Math.min(p.maxShield, p.shield + 1);
-        label = 'AEGIS SHIELD CHARGED';
+        label = 'SHIELD +1';
         color = '#38bdf8';
         break;
       case 'bomb':
         p.bombs = Math.min(p.maxBombs, p.bombs + 1);
-        label = 'SMART BOMB +1';
+        label = 'EMP +1';
         color = '#22c55e';
         break;
       case 'magnet':
         p.magnetSurgeTimer = 7;
-        label = 'MAGNET SURGE — FULL ARENA';
+        label = 'MAGNET SURGE';
         color = '#eab308';
         break;
       case 'drones':
         p.bonusDroneTimer = 14;
-        label = 'WINGMAN DRONES DEPLOYED';
+        label = 'DRONES ONLINE';
         color = '#ec4899';
         break;
     }
 
-    this.texts.push({
-      x: pu.x,
-      y: pu.y - 24,
-      vy: -48,
-      text: label,
-      color,
-      size: 15,
-      life: 1.4,
-      maxLife: 1.4,
-    });
+    this.pushCallout(pu.x, pu.y - 24, label, color, 12);
     this.emitHud();
   }
 
@@ -1651,6 +1843,11 @@ export class RerunEngine {
       return a.life > 0;
     });
 
+    this.streaks = this.streaks.filter((s) => {
+      s.life -= dt;
+      return s.life > 0;
+    });
+
     this.texts = this.texts.filter((t) => {
       t.life -= dt;
       t.y += t.vy * dt;
@@ -1659,12 +1856,22 @@ export class RerunEngine {
   }
 
   private updateCamera(dt: number, inp: ReturnType<InputManager['poll']>): void {
-    const p = this.player;
-    const lookAhead = 75;
-    const aimDx = inp.usingStickAim ? inp.aimStickX : Math.cos(p.aimAngle);
-    const aimDy = inp.usingStickAim ? inp.aimStickY : Math.sin(p.aimAngle);
-    const targetX = p.x + aimDx * lookAhead;
-    const targetY = p.y + aimDy * lookAhead;
+    let targetX = this.p1.x;
+    let targetY = this.p1.y;
+
+    if (this.coopMode && this.players.length > 1) {
+      const active = this.players.filter((pl) => pl.alive);
+      if (active.length > 0) {
+        targetX = active.reduce((sum, pl) => sum + pl.x, 0) / active.length;
+        targetY = active.reduce((sum, pl) => sum + pl.y, 0) / active.length;
+      }
+    } else {
+      const lookAhead = 72;
+      const aimDx = inp.usingStickAim ? inp.aimStickX : Math.cos(this.p1.aimAngle);
+      const aimDy = inp.usingStickAim ? inp.aimStickY : Math.sin(this.p1.aimAngle);
+      targetX = this.p1.x + aimDx * lookAhead;
+      targetY = this.p1.y + aimDy * lookAhead;
+    }
 
     const smooth = 1 - Math.exp(-8 * dt);
     this.camX += (targetX - this.camX) * smooth;
@@ -1704,7 +1911,7 @@ export class RerunEngine {
   }
 
   private spawnImpactSparks(x: number, y: number, hue: number, count: number): void {
-    for (let i = 0; i < count && this.particles.length < 560; i++) {
+    for (let i = 0; i < count && this.particles.length < 620; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 85 + Math.random() * 190;
       this.particles.push({
@@ -1748,35 +1955,62 @@ export class RerunEngine {
     const sectorHue = (198 + (this.sector - 1) * 22) % 360;
     this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY);
 
-    // 2. Dynamic Muzzle Flash + Survivor Ambient Light Pool on floor (Additive)
-    if (this.player.alive && this.phase !== 'title') {
-      const tier = getGunTier(this.player.gunLevel);
+    // 2. Dynamic Muzzle Flash + Survivor Ambient Light Pools (Additive)
+    if (this.phase !== 'title') {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const aura = ctx.createRadialGradient(this.player.x, this.player.y, 6, this.player.x, this.player.y, 130);
-      aura.addColorStop(0, `hsla(${tier.accentHue}, 100%, 62%, 0.14)`);
-      aura.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(this.player.x, this.player.y, 130, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (this.player.muzzleFlash > 0.02) {
-        const lx = this.player.x + Math.cos(this.player.aimAngle) * 30;
-        const ly = this.player.y + Math.sin(this.player.aimAngle) * 30;
-        const grad = ctx.createRadialGradient(lx, ly, 4, lx, ly, 210);
-        grad.addColorStop(0, `hsla(${tier.accentHue}, 100%, 78%, ${(0.42 * this.player.muzzleFlash).toFixed(2)})`);
-        grad.addColorStop(0.45, `hsla(${tier.accentHue}, 100%, 55%, ${(0.16 * this.player.muzzleFlash).toFixed(2)})`);
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = grad;
+      for (const p of this.players) {
+        if (!p.alive || p.downed) continue;
+        const tier = getGunTier(p.gunLevel);
+        const hue = p.playerIndex === 2 ? 28 : tier.accentHue;
+        const aura = ctx.createRadialGradient(p.x, p.y, 6, p.x, p.y, 130);
+        aura.addColorStop(0, `hsla(${hue}, 100%, 62%, 0.14)`);
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = aura;
         ctx.beginPath();
-        ctx.arc(lx, ly, 210, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 130, 0, Math.PI * 2);
         ctx.fill();
+
+        if (p.muzzleFlash > 0.02) {
+          const lx = p.x + Math.cos(p.aimAngle) * 30;
+          const ly = p.y + Math.sin(p.aimAngle) * 30;
+          const grad = ctx.createRadialGradient(lx, ly, 4, lx, ly, 210);
+          grad.addColorStop(0, `hsla(${hue}, 100%, 78%, ${(0.42 * p.muzzleFlash).toFixed(2)})`);
+          grad.addColorStop(0.45, `hsla(${hue}, 100%, 55%, ${(0.16 * p.muzzleFlash).toFixed(2)})`);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(lx, ly, 210, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.restore();
     }
 
-    // 3. Shell Casings on floor
+    // 3. Co-op Squad Synergy Tether
+    if (this.coopMode && this.players.length === 2 && this.phase !== 'title') {
+      const [a, b] = this.players;
+      if (a.alive && b.alive && !a.downed && !b.downed) {
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist < 260) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+          grad.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
+          grad.addColorStop(1, 'rgba(249, 115, 22, 0.35)');
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 8]);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // 4. Shell Casings
     for (const c of this.casings) {
       ctx.save();
       ctx.translate(c.x, c.y);
@@ -1787,9 +2021,18 @@ export class RerunEngine {
       ctx.restore();
     }
 
-    // 4. Geoms (Additive Glow)
+    // 5. Geoms + Absorption Streamlines
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+    for (const s of this.streaks) {
+      ctx.globalAlpha = (s.life / s.maxLife) * 0.7;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+      ctx.stroke();
+    }
     for (const g of this.geoms) {
       ctx.save();
       ctx.translate(g.x, g.y);
@@ -1810,12 +2053,12 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 5. Live Arena Powerups
+    // 6. Live Arena Powerups
     for (const pu of this.powerups) {
       this.renderPowerup(ctx, pu);
     }
 
-    // 6. Shockwaves (Additive + Chromatic Aberration tri-rings)
+    // 7. Shockwaves (Additive + Chromatic Tri-Rings)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const s of this.shockwaves) {
@@ -1842,20 +2085,18 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 7. Enemies
+    // 8. Enemies
     for (const e of this.enemies) {
       if (e.x < viewLeft || e.x > viewRight || e.y < viewTop || e.y > viewBottom) continue;
       renderEnemy(ctx, e);
     }
 
-    // 8. Bullets + Additive Bloom + Motion Ribbons
+    // 9. Bullets + Additive Bloom + Motion Ribbons
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     for (const b of this.bullets) {
       const color = b.fromEnemy ? '#fb7185' : `hsl(${b.hue}, 100%, ${b.isCrit ? 76 : 62}%)`;
-
-      // Multi-segment ribbon for missiles & crits
       if (b.trail && b.trail.length > 1) {
         ctx.strokeStyle = b.fromEnemy ? 'rgba(251, 113, 133, 0.35)' : `hsla(${b.hue}, 100%, 60%, 0.42)`;
         ctx.lineWidth = b.radius * 0.95;
@@ -1868,7 +2109,6 @@ export class RerunEngine {
         ctx.stroke();
       }
 
-      // Outer neon bloom halo
       ctx.strokeStyle = b.fromEnemy ? 'rgba(251, 113, 133, 0.35)' : `hsla(${b.hue}, 100%, 58%, 0.34)`;
       ctx.lineWidth = b.radius * (b.isCrit ? 3.2 : 2.5);
       ctx.beginPath();
@@ -1876,7 +2116,6 @@ export class RerunEngine {
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
 
-      // Core plasma bolt
       ctx.strokeStyle = color;
       ctx.lineWidth = b.radius * (b.isCrit ? 1.35 : 1.05);
       ctx.beginPath();
@@ -1884,7 +2123,6 @@ export class RerunEngine {
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
 
-      // White-hot tip
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.radius * 0.5, 0, Math.PI * 2);
@@ -1892,7 +2130,7 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 9. Chain Lightning Arcs (Dual-pass additive)
+    // 10. Chain Lightning Arcs
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const arc of this.arcs) {
@@ -1920,12 +2158,18 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 10. Survivor + Laser Sight + Evolving Weapon + Orbital Drones
-    if (this.player.alive && this.phase !== 'title') {
-      this.renderSurvivor(ctx);
+    // 11. Survivors + Custom Halos + Revive Beacons
+    if (this.phase !== 'title') {
+      for (const p of this.players) {
+        if (p.downed && this.coopMode) {
+          this.renderReviveBeacon(ctx, p);
+        } else if (p.alive) {
+          this.renderSurvivor(ctx, p);
+        }
+      }
     }
 
-    // 11. Additive Neon Particles & Sparks
+    // 12. Additive Neon Particles & Sparks
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const pt of this.particles) {
@@ -1946,22 +2190,21 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 12. Floating tactical callouts
+    // 13. Compact, fast-fading floating callouts (never blocks view of enemies)
     for (const t of this.texts) {
+      const ratio = Math.max(0, t.life / t.maxLife);
       ctx.save();
-      ctx.globalAlpha = Math.min(1, (t.life / t.maxLife) * 1.4);
+      ctx.globalAlpha = Math.pow(ratio, 1.35) * 0.88;
       ctx.font = `700 ${t.size}px "Chakra Petch", "JetBrains Mono", sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = t.color;
-      ctx.shadowColor = t.color;
-      ctx.shadowBlur = 12;
       ctx.fillText(t.text, t.x, t.y);
       ctx.restore();
     }
 
-    ctx.restore(); // End world camera transform
+    ctx.restore(); // End world transform
 
-    // 13. Screen-space tactical vignette + damage/EMP flashes
+    // 14. Screen-space vignette + flashes
     const vig = ctx.createRadialGradient(
       this.viewW * 0.5,
       this.viewH * 0.5,
@@ -1971,22 +2214,21 @@ export class RerunEngine {
       Math.hypot(this.viewW, this.viewH) * 0.62
     );
     vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, 'rgba(2, 5, 11, 0.52)');
+    vig.addColorStop(1, 'rgba(2, 5, 11, 0.5)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
     if (this.damageFlash > 0.01) {
-      ctx.fillStyle = `rgba(244, 63, 94, ${(this.damageFlash * 0.34).toFixed(2)})`;
+      ctx.fillStyle = `rgba(244, 63, 94, ${(this.damageFlash * 0.32).toFixed(2)})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
     if (this.empFlash > 0.01) {
-      ctx.fillStyle = `rgba(56, 189, 248, ${(this.empFlash * 0.25).toFixed(2)})`;
+      ctx.fillStyle = `rgba(56, 189, 248, ${(this.empFlash * 0.22).toFixed(2)})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
-    // 14. Dynamic Tactical Reticle (when playing with mouse) & Touch Sticks
     if (this.phase === 'playing') {
-      if (!this.lastUsingStickAim && !this.input.isTouchDevice) {
+      if (!this.lastUsingStickAim && !this.input.isTouchDevice && !this.input.autoAim) {
         this.renderTacticalReticle(ctx);
       }
       this.input.renderTouchSticks(ctx);
@@ -1995,10 +2237,37 @@ export class RerunEngine {
     ctx.restore();
   }
 
+  private renderReviveBeacon(ctx: CanvasRenderingContext2D, p: Player): void {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    const pulse = 1 + Math.sin(this.survivalTime * 8) * 0.08;
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.7)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 56 * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (p.reviveProgress > 0) {
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * p.reviveProgress);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#fda4af';
+    ctx.font = '700 11px "Chakra Petch", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`REVIVE P${p.playerIndex}`, 0, 4);
+    ctx.restore();
+  }
+
   private renderTacticalReticle(ctx: CanvasRenderingContext2D): void {
     const x = this.lastAimScreenX;
     const y = this.lastAimScreenY;
-    const p = this.player;
+    const p = this.p1;
     const tier = getGunTier(p.gunLevel);
     const accent = `hsl(${tier.accentHue}, 100%, 66%)`;
     const r = 13 + p.recoil * 1.4;
@@ -2006,15 +2275,12 @@ export class RerunEngine {
 
     ctx.save();
     ctx.translate(x, y);
-
-    // Subtle dash readiness arc around crosshair
     ctx.strokeStyle = dashPct >= 1 ? 'rgba(56, 189, 248, 0.5)' : 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(0, 0, r + 6, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * dashPct);
     ctx.stroke();
 
-    // 4 crisp recoil-reactive tactical brackets
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.8;
     const gap = r * 0.55;
@@ -2030,38 +2296,73 @@ export class RerunEngine {
     ctx.lineTo(0, gap + len);
     ctx.stroke();
 
-    // Center dot
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.restore();
   }
 
-  private renderSurvivor(ctx: CanvasRenderingContext2D): void {
-    const p = this.player;
+  private renderSurvivor(ctx: CanvasRenderingContext2D, p: Player): void {
     const tier = getGunTier(p.gunLevel);
-    const accent = `hsl(${tier.accentHue}, 100%, 62%)`;
+    const accent = p.playerIndex === 2 ? '#f97316' : `hsl(${tier.accentHue}, 100%, 62%)`;
+    const trailColor = this.getPlayerTrailColor(p);
 
-    // Subtle tactical laser sightline from weapon muzzle
+    // Subtle laser sightline
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const laserLen = 220;
     const lx1 = p.x + Math.cos(p.aimAngle) * 24;
     const ly1 = p.y + Math.sin(p.aimAngle) * 24;
-    const lx2 = p.x + Math.cos(p.aimAngle) * laserLen;
-    const ly2 = p.y + Math.sin(p.aimAngle) * laserLen;
+    const lx2 = p.x + Math.cos(p.aimAngle) * 210;
+    const ly2 = p.y + Math.sin(p.aimAngle) * 210;
     const lgrad = ctx.createLinearGradient(lx1, ly1, lx2, ly2);
-    lgrad.addColorStop(0, `hsla(${tier.accentHue}, 100%, 68%, 0.36)`);
+    lgrad.addColorStop(0, p.playerIndex === 2 ? 'rgba(249, 115, 22, 0.34)' : `hsla(${tier.accentHue}, 100%, 68%, 0.34)`);
     lgrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.strokeStyle = lgrad;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(lx1, ly1);
     ctx.lineTo(lx2, ly2);
     ctx.stroke();
     ctx.restore();
+
+    // Unlockable Armory Halo FX (P1 or both!)
+    if (this.loadout.halo !== 'none') {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = trailColor;
+      ctx.lineWidth = 1.6;
+      if (this.loadout.halo === 'crown') {
+        ctx.rotate(this.survivalTime * 2.1);
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const rx = Math.cos(a) * 26;
+          const ry = Math.sin(a) * 26;
+          if (i === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      } else if (this.loadout.halo === 'glyphs') {
+        ctx.rotate(this.survivalTime * 2.4);
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        ctx.arc(0, 0, 27, 0, Math.PI * 0.65);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 27, Math.PI, Math.PI * 1.65);
+        ctx.stroke();
+        ctx.rotate(-this.survivalTime * 4.8);
+        ctx.strokeStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, 0, Math.PI * 0.45);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Orbital Sentinel Drones
     const totalDrones = tier.orbitalDrones + (p.bonusDroneTimer > 0 ? 2 : 0);
@@ -2072,11 +2373,9 @@ export class RerunEngine {
       ctx.save();
       ctx.translate(dx, dy);
       ctx.rotate(a * 2);
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = accent;
       ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
       ctx.lineWidth = 2;
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.moveTo(0, -8);
       ctx.lineTo(8, 0);
@@ -2090,22 +2389,26 @@ export class RerunEngine {
 
     ctx.save();
     ctx.translate(p.x, p.y);
-
     if (p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0) {
       ctx.globalAlpha = 0.45;
     }
 
-    // Aegis Shield Ring
     if (p.shield > 0) {
       ctx.save();
-      ctx.strokeStyle = p.shield >= 2 ? '#38bdf8' : 'rgba(56, 189, 248, 0.72)';
-      ctx.lineWidth = p.shield >= 2 ? 2.8 : 1.8;
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 16;
+      ctx.strokeStyle = p.playerIndex === 2 ? '#f97316' : '#38bdf8';
+      ctx.lineWidth = p.shield >= 2 ? 2.6 : 1.7;
       ctx.beginPath();
       ctx.arc(0, 0, p.radius + 11, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    }
+
+    // Co-op P1 / P2 subtle tag above survivor
+    if (this.coopMode) {
+      ctx.fillStyle = p.playerIndex === 2 ? '#fb923c' : '#7dd3fc';
+      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`P${p.playerIndex}`, 0, -24);
     }
 
     ctx.rotate(p.aimAngle);
@@ -2113,14 +2416,11 @@ export class RerunEngine {
     const bob = Math.sin(p.stridePhase) * 1.6;
     const recoilOffset = -p.recoil;
 
-    // Evolving weapon chassis
     ctx.save();
     ctx.translate(recoilOffset, 0);
     ctx.strokeStyle = accent;
     ctx.fillStyle = '#0f172a';
     ctx.lineWidth = 2;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 12;
 
     const barrelLen = 18 + Math.min(tier.level, 25) * 0.45;
     if (tier.barrels <= 2) {
@@ -2149,7 +2449,6 @@ export class RerunEngine {
       ctx.strokeRect(-19, -4, 9, 8);
     }
 
-    // Muzzle flash star
     if (p.muzzleFlash > 0.1) {
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
@@ -2158,28 +2457,21 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // Survivor armored shoulders & torso
     ctx.fillStyle = '#0b1322';
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = p.playerIndex === 2 ? '#fed7aa' : '#e2e8f0';
     ctx.lineWidth = 2.2;
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 12;
-
     ctx.beginPath();
     ctx.roundRect(-10, -13 + bob * 0.4, 15, 26, 6);
     ctx.fill();
     ctx.stroke();
 
-    // Helmet + glowing tactical visor
     ctx.fillStyle = '#111c30';
     ctx.beginPath();
     ctx.arc(1, 0, 8.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = p.overclockTimer > 0 ? '#f97316' : accent;
-    ctx.shadowColor = p.overclockTimer > 0 ? '#f97316' : accent;
-    ctx.shadowBlur = 12;
+    ctx.fillStyle = p.overclockTimer > 0 ? '#f97316' : trailColor;
     ctx.beginPath();
     ctx.arc(4.5, 0, 4.2, -Math.PI * 0.45, Math.PI * 0.45);
     ctx.fill();
@@ -2204,9 +2496,6 @@ export class RerunEngine {
     ctx.strokeStyle = info.color;
     ctx.fillStyle = 'rgba(7, 11, 18, 0.85)';
     ctx.lineWidth = 2.4;
-    ctx.shadowColor = info.color;
-    ctx.shadowBlur = 18;
-
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
@@ -2228,7 +2517,8 @@ export class RerunEngine {
   }
 
   private emitHud(): void {
-    const p = this.player;
+    const p = this.p1;
+    const p2 = this.players[1];
     const tier = getGunTier(p.gunLevel);
     const multNeeded = 10 + Math.floor(this.multiplier * 1.6);
     const threatLabels = ['LOW', 'ELEVATED', 'HIGH', 'SEVERE', 'CRITICAL', 'EXTREME', 'APEX', 'IMPOSSIBLE'];
@@ -2236,6 +2526,7 @@ export class RerunEngine {
 
     this.onHudUpdate({
       phase: this.phase,
+      coopMode: this.coopMode,
       score: this.score,
       bestScore: this.bestScore,
       multiplier: this.multiplier,
@@ -2253,6 +2544,11 @@ export class RerunEngine {
       maxShield: p.maxShield,
       bombs: p.bombs,
       maxBombs: p.maxBombs,
+      p2Hp: p2?.hp ?? 0,
+      p2MaxHp: p2?.maxHp ?? 3,
+      p2Shield: p2?.shield ?? 0,
+      p2GunLevel: p2?.gunLevel ?? 1,
+      p2Downed: p2?.downed ?? false,
       dashReadyRatio: Math.max(0, Math.min(1, 1 - p.dashCooldown / (1.65 * this.mods.dashCooldownMult))),
       overclockRatio: Math.min(1, p.overclockTimer / 10),
       dronesRatio: Math.min(1, p.bonusDroneTimer / 14),
@@ -2262,11 +2558,12 @@ export class RerunEngine {
       muted: this.sound.muted,
       controllerKind: this.input.controllerKind,
       pendingPerks: this.pendingPerks,
+      perkTimeRatio: this.pendingPerks ? Math.max(0, this.perkTimer / PERK_TIMEOUT_SEC) : 0,
       levelUpBanner: this.levelUpBanner
         ? {
             title: this.levelUpBanner.title,
             subtitle: this.levelUpBanner.subtitle,
-            alpha: Math.min(1, this.levelUpBanner.timer * 1.4),
+            alpha: Math.min(1, (this.levelUpBanner.timer / this.levelUpBanner.maxTimer) * 1.8),
           }
         : null,
       summary: this.summary,

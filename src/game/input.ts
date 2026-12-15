@@ -1,5 +1,16 @@
 export type ControllerKind = 'none' | 'ps5' | 'xbox' | 'generic';
 
+export interface Player2Input {
+  moveX: number;
+  moveY: number;
+  aimStickX: number;
+  aimStickY: number;
+  usingStickAim: boolean;
+  firing: boolean;
+  dashPressed: boolean;
+  bombPressed: boolean;
+}
+
 export interface InputState {
   moveX: number;
   moveY: number;
@@ -19,6 +30,7 @@ export interface InputState {
   autoFire: boolean;
   controllerKind: ControllerKind;
   controllerName: string;
+  p2: Player2Input;
 }
 
 interface TouchStick {
@@ -355,7 +367,11 @@ export class InputManager {
     };
   }
 
-  poll(camX: number, camY: number, viewW: number, viewH: number): InputState {
+  private prevGp2 = { bomb: false, dash: false };
+  private prevP2KbDash = false;
+  private prevP2KbBomb = false;
+
+  poll(camX: number, camY: number, viewW: number, viewH: number, coopMode = false): InputState {
     let moveX = 0;
     let moveY = 0;
     if (this.keys.has('KeyW')) moveY -= 1;
@@ -363,20 +379,68 @@ export class InputManager {
     if (this.keys.has('KeyA')) moveX -= 1;
     if (this.keys.has('KeyD')) moveX += 1;
 
-    // Arrow keys also move unless used as twin-stick aim when WASD is held!
-    const usingWasd = moveX !== 0 || moveY !== 0;
-    let arrowAimX = 0;
-    let arrowAimY = 0;
-    if (this.keys.has('ArrowUp')) arrowAimY -= 1;
-    if (this.keys.has('ArrowDown')) arrowAimY += 1;
-    if (this.keys.has('ArrowLeft')) arrowAimX -= 1;
-    if (this.keys.has('ArrowRight')) arrowAimX += 1;
+    let arrowX = 0;
+    let arrowY = 0;
+    if (this.keys.has('ArrowUp')) arrowY -= 1;
+    if (this.keys.has('ArrowDown')) arrowY += 1;
+    if (this.keys.has('ArrowLeft')) arrowX -= 1;
+    if (this.keys.has('ArrowRight')) arrowX += 1;
 
-    if (!usingWasd && (arrowAimX !== 0 || arrowAimY !== 0)) {
-      moveX = arrowAimX;
-      moveY = arrowAimY;
-      arrowAimX = 0;
-      arrowAimY = 0;
+    // P2 shared-keyboard movement in Co-op mode
+    let p2MoveX = 0;
+    let p2MoveY = 0;
+    let p2AimStickX = 0;
+    let p2AimStickY = 0;
+    let p2UsingStickAim = false;
+    let p2Firing = this.autoFire;
+    let p2DashPressed = false;
+    let p2BombPressed = false;
+
+    let aimStickX = 0;
+    let aimStickY = 0;
+    let usingStickAim = false;
+    let firing = this.mouseDown || this.autoFire || this.keys.has('KeyJ');
+
+    if (coopMode) {
+      if (arrowX !== 0 || arrowY !== 0) {
+        const inv = arrowX !== 0 && arrowY !== 0 ? 1 / Math.SQRT2 : 1;
+        p2MoveX = arrowX * inv;
+        p2MoveY = arrowY * inv;
+      }
+      const p2KbDash = this.keys.has('ShiftRight') || this.keys.has('Numpad0');
+      const p2KbBomb = this.keys.has('Slash') || this.keys.has('NumpadEnter');
+      if (p2KbDash && !this.prevP2KbDash) p2DashPressed = true;
+      if (p2KbBomb && !this.prevP2KbBomb) p2BombPressed = true;
+      this.prevP2KbDash = p2KbDash;
+      this.prevP2KbBomb = p2KbBomb;
+    } else {
+      // Solo mode: Arrows move if WASD isn't held, OR act as 8-way twin-stick aim while WASD is held!
+      const usingWasd = moveX !== 0 || moveY !== 0;
+      if (!usingWasd && (arrowX !== 0 || arrowY !== 0)) {
+        moveX = arrowX;
+        moveY = arrowY;
+      } else if (usingWasd && (arrowX !== 0 || arrowY !== 0)) {
+        const len = Math.hypot(arrowX, arrowY) || 1;
+        aimStickX = arrowX / len;
+        aimStickY = arrowY / len;
+        usingStickAim = true;
+        firing = true;
+      }
+    }
+
+    // IJKL twin-stick aim works in both Solo and Co-op for P1 (great for laptop trackpads!)
+    let ijklX = 0;
+    let ijklY = 0;
+    if (this.keys.has('KeyI')) ijklY -= 1;
+    if (this.keys.has('KeyK')) ijklY += 1;
+    if (this.keys.has('KeyJ')) ijklX -= 1;
+    if (this.keys.has('KeyL')) ijklX += 1;
+    if (ijklX !== 0 || ijklY !== 0) {
+      const len = Math.hypot(ijklX, ijklY) || 1;
+      aimStickX = ijklX / len;
+      aimStickY = ijklY / len;
+      usingStickAim = true;
+      firing = true;
     }
 
     if (moveX !== 0 && moveY !== 0) {
@@ -385,21 +449,7 @@ export class InputManager {
       moveY *= inv;
     }
 
-    let aimStickX = 0;
-    let aimStickY = 0;
-    let usingStickAim = false;
-    // KeyJ or Left-Click or Auto-Fire can shoot (KeyJ/Arrow-aim guarantees zero palm-rejection issues on laptops!)
-    let firing = this.mouseDown || this.autoFire || this.keys.has('KeyJ');
-
-    if (usingWasd && (arrowAimX !== 0 || arrowAimY !== 0)) {
-      const len = Math.hypot(arrowAimX, arrowAimY) || 1;
-      aimStickX = arrowAimX / len;
-      aimStickY = arrowAimY / len;
-      usingStickAim = true;
-      firing = true;
-    }
-
-    // Touch dual-stick
+    // Touch dual-stick (P1)
     const maxTouchRadius = 56;
     if (this.leftStick.id !== null) {
       const dx = this.leftStick.curX - this.leftStick.originX;
@@ -423,28 +473,42 @@ export class InputManager {
       }
     }
 
-    // PS5 DualSense / Xbox / Standard Gamepad Twin-Stick Support
-    const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
-    let foundPad: Gamepad | null = null;
-    for (const gp of gamepads) {
-      if (gp && gp.connected) {
-        foundPad = gp;
-        break;
-      }
+    // PS5 DualSense / Xbox / Standard Gamepad routing (supports 1 or 2 controllers!)
+    const connectedPads: Gamepad[] = [];
+    const rawPads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of rawPads) {
+      if (gp && gp.connected) connectedPads.push(gp);
     }
 
-    if (foundPad) {
-      this.activeGamepadIndex = foundPad.index;
-      this.controllerKind = detectControllerKind(foundPad.id);
-      this.controllerName = foundPad.id;
+    // In Co-op with 1 controller: P1 = Keyboard+Mouse, P2 = Controller!
+    // In Co-op with 2+ controllers: P1 = Pad 0, P2 = Pad 1!
+    // In Solo: P1 = Pad 0!
+    const p1Pad: Gamepad | null =
+      !coopMode ? connectedPads[0] ?? null : connectedPads.length >= 2 ? connectedPads[0] : null;
+    const p2Pad: Gamepad | null =
+      coopMode ? (connectedPads.length >= 2 ? connectedPads[1] : connectedPads[0] ?? null) : null;
 
-      const { lx, ly, rx, ry } = this.readGamepadAxes(foundPad);
+    const primaryDisplayPad = p1Pad ?? p2Pad;
+    if (primaryDisplayPad) {
+      this.activeGamepadIndex = primaryDisplayPad.index;
+      this.controllerKind = detectControllerKind(primaryDisplayPad.id);
+      this.controllerName = primaryDisplayPad.id;
+    } else if (this.controllerKind !== 'none') {
+      this.controllerKind = 'none';
+      this.controllerName = '';
+      this.activeGamepadIndex = null;
+    }
+
+    const readBtn = (gp: Gamepad, idx: number): boolean =>
+      Boolean(gp.buttons[idx]?.pressed || (gp.buttons[idx]?.value ?? 0) > 0.35);
+
+    if (p1Pad) {
+      const { lx, ly, rx, ry } = this.readGamepadAxes(p1Pad);
       const left = applyRadialDeadzone(lx, ly, 0.14);
       if (left.mag > 0) {
         moveX = left.x;
         moveY = left.y;
       }
-
       const right = applyRadialDeadzone(rx, ry, 0.18);
       if (right.mag > 0) {
         aimStickX = right.x / right.mag;
@@ -452,23 +516,16 @@ export class InputManager {
         usingStickAim = true;
         firing = true;
       }
+      if (readBtn(p1Pad, 7)) firing = true;
 
-      const btn = (idx: number): boolean => Boolean(foundPad!.buttons[idx]?.pressed || (foundPad!.buttons[idx]?.value ?? 0) > 0.35);
-
-      // PS5 DualSense standard button map:
-      // 0: Cross (✕), 1: Circle (○), 2: Square (□), 3: Triangle (△)
-      // 4: L1, 5: R1, 6: L2, 7: R2, 8: Create, 9: Options
-      // 12: D-Pad Up, 13: D-Pad Down, 14: D-Pad Left, 15: D-Pad Right
-      if (btn(7)) firing = true; // R2 analog trigger shoots even while using L stick
-
-      const gpDash = btn(4) || btn(6) || btn(0); // L1 / L2 / Cross
-      const gpBomb = btn(5) || btn(1) || btn(3); // R1 / Circle / Triangle
-      const gpPause = btn(9); // Options / Start
-      const gpConfirm = btn(0) || btn(9); // Cross / Options
-      const gpAutoFire = btn(2); // Square toggles Auto-Fire
-      const gpDpadLeft = btn(14);
-      const gpDpadUp = btn(12);
-      const gpDpadRight = btn(15);
+      const gpDash = readBtn(p1Pad, 4) || readBtn(p1Pad, 6) || readBtn(p1Pad, 0);
+      const gpBomb = readBtn(p1Pad, 5) || readBtn(p1Pad, 1) || readBtn(p1Pad, 3);
+      const gpPause = readBtn(p1Pad, 9);
+      const gpConfirm = readBtn(p1Pad, 0) || readBtn(p1Pad, 9);
+      const gpAutoFire = readBtn(p1Pad, 2);
+      const gpDpadLeft = readBtn(p1Pad, 14);
+      const gpDpadUp = readBtn(p1Pad, 12);
+      const gpDpadRight = readBtn(p1Pad, 15);
 
       if (gpDash && !this.prevGp.dash) this.dashQueued = true;
       if (gpBomb && !this.prevGp.bomb) this.bombQueued = true;
@@ -489,10 +546,29 @@ export class InputManager {
         dpadUp: gpDpadUp,
         dpadRight: gpDpadRight,
       };
-    } else if (this.controllerKind !== 'none') {
-      this.controllerKind = 'none';
-      this.controllerName = '';
-      this.activeGamepadIndex = null;
+    }
+
+    if (p2Pad) {
+      const { lx, ly, rx, ry } = this.readGamepadAxes(p2Pad);
+      const left = applyRadialDeadzone(lx, ly, 0.14);
+      if (left.mag > 0) {
+        p2MoveX = left.x;
+        p2MoveY = left.y;
+      }
+      const right = applyRadialDeadzone(rx, ry, 0.18);
+      if (right.mag > 0) {
+        p2AimStickX = right.x / right.mag;
+        p2AimStickY = right.y / right.mag;
+        p2UsingStickAim = true;
+        p2Firing = true;
+      }
+      if (readBtn(p2Pad, 7)) p2Firing = true;
+
+      const gp2Dash = readBtn(p2Pad, 4) || readBtn(p2Pad, 6) || readBtn(p2Pad, 0);
+      const gp2Bomb = readBtn(p2Pad, 5) || readBtn(p2Pad, 1) || readBtn(p2Pad, 3);
+      if (gp2Dash && !this.prevGp2.dash) p2DashPressed = true;
+      if (gp2Bomb && !this.prevGp2.bomb) p2BombPressed = true;
+      this.prevGp2 = { bomb: gp2Bomb, dash: gp2Dash };
     }
 
     const aimWorldX = camX - viewW * 0.5 + this.mouseScreenX;
@@ -517,6 +593,16 @@ export class InputManager {
       autoFire: this.autoFire,
       controllerKind: this.controllerKind,
       controllerName: this.controllerName,
+      p2: {
+        moveX: p2MoveX,
+        moveY: p2MoveY,
+        aimStickX: p2AimStickX,
+        aimStickY: p2AimStickY,
+        usingStickAim: p2UsingStickAim,
+        firing: p2Firing,
+        dashPressed: p2DashPressed,
+        bombPressed: p2BombPressed,
+      },
     };
 
     this.bombQueued = false;
