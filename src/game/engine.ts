@@ -3,6 +3,7 @@ import { loadLoadout, recordRunStats, saveLoadout, type LoadoutSelection } from 
 import { createEnemy, endlessThreatScale, renderEnemy, resetEnemyIds } from './enemies';
 import { SpringGrid } from './grid';
 import { InputManager } from './input';
+import { loadVisualSettings, saveVisualSettings, type VisualSettings } from './settings';
 import type {
   ArcBolt,
   Bullet,
@@ -73,6 +74,15 @@ interface DashAfterimage {
   color: string;
 }
 
+interface LensFlare {
+  x: number;
+  y: number;
+  width: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
 export class RerunEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -83,6 +93,7 @@ export class RerunEngine {
   private phase: GamePhase = 'title';
   private coopMode = false;
   private loadout: LoadoutSelection = loadLoadout();
+  private visualSettings: VisualSettings = loadVisualSettings();
 
   // Dynamic expandable arena dimensions (expands drastically at Sector 15, 20, 25...)
   private worldW = BASE_WORLD_W;
@@ -126,6 +137,7 @@ export class RerunEngine {
   private lightRays: LightRay[] = [];
   private shards: PolygonShard[] = [];
   private afterimages: DashAfterimage[] = [];
+  private lensFlares: LensFlare[] = [];
   private texts: FloatingText[] = [];
 
   // Run telemetry
@@ -162,6 +174,7 @@ export class RerunEngine {
     this.onHudUpdate = onHudUpdate;
 
     this.grid = new SpringGrid(this.worldW, this.worldH, 48, 30);
+    this.grid.applySettings(this.visualSettings);
     this.input = new InputManager(canvas);
     this.sound = new SoundEngine();
 
@@ -175,6 +188,16 @@ export class RerunEngine {
     this.resetWorld(false);
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
+  }
+
+  getVisualSettings(): VisualSettings {
+    return { ...this.visualSettings };
+  }
+
+  setVisualSettings(next: VisualSettings): void {
+    this.visualSettings = { ...next };
+    saveVisualSettings(this.visualSettings);
+    this.grid.applySettings(this.visualSettings);
   }
 
   getLoadout(): LoadoutSelection {
@@ -513,8 +536,10 @@ export class RerunEngine {
   }
 
   private spawnLightBurst(x: number, y: number, color: string, count: number, maxLen: number): void {
-    for (let i = 0; i < count && this.lightRays.length < 48; i++) {
-      const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+    const mult = this.visualSettings.fxQuality === 'hyper' ? 1.35 : this.visualSettings.fxQuality === 'standard' ? 0.65 : 1;
+    const total = Math.max(4, Math.round(count * mult));
+    for (let i = 0; i < total && this.lightRays.length < 64; i++) {
+      const a = (i / total) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
       this.lightRays.push({
         x,
         y,
@@ -524,6 +549,16 @@ export class RerunEngine {
         width: 5 + Math.random() * 7,
         life: 0.42 + Math.random() * 0.18,
         maxLife: 0.6,
+        color,
+      });
+    }
+    if (this.lensFlares.length < 10) {
+      this.lensFlares.push({
+        x,
+        y,
+        width: maxLen * 1.45 * mult,
+        life: 0.38,
+        maxLife: 0.38,
         color,
       });
     }
@@ -2280,6 +2315,11 @@ export class RerunEngine {
       return ai.life > 0;
     });
 
+    this.lensFlares = this.lensFlares.filter((lf) => {
+      lf.life -= dt;
+      return lf.life > 0;
+    });
+
     this.texts = this.texts.filter((t) => {
       t.life -= dt;
       t.y += t.vy * dt;
@@ -2629,10 +2669,41 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 13. Volumetric Light Rays, Spinning Polygon Shards & Dash Ghost Afterimages
-    if (this.lightRays.length > 0 || this.shards.length > 0 || this.afterimages.length > 0) {
+    // 13. Volumetric Light Rays, Anamorphic Lens Flares, Spinning Polygon Shards & Dash Ghosts
+    if (this.lightRays.length > 0 || this.shards.length > 0 || this.afterimages.length > 0 || this.lensFlares.length > 0) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
+
+      // Anamorphic sci-fi horizontal lens flare streaks + JWST starburst core
+      for (const lf of this.lensFlares) {
+        const a = Math.max(0, lf.life / lf.maxLife);
+        const halfW = lf.width * 0.5 * (1.15 - a * 0.25);
+        const grad = ctx.createLinearGradient(lf.x - halfW, lf.y, lf.x + halfW, lf.y);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(0.35, lf.color);
+        grad.addColorStop(0.5, '#ffffff');
+        grad.addColorStop(0.65, lf.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = a * 0.85;
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 4.5 * a;
+        ctx.beginPath();
+        ctx.moveTo(lf.x - halfW, lf.y);
+        ctx.lineTo(lf.x + halfW, lf.y);
+        ctx.stroke();
+
+        // Bright central JWST 6-point flare star
+        const r = 34 * a;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6 * a;
+        ctx.beginPath();
+        for (let k = 0; k < 3; k++) {
+          const ang = (k / 3) * Math.PI + Math.PI / 6;
+          ctx.moveTo(lf.x - Math.cos(ang) * r, lf.y - Math.sin(ang) * r);
+          ctx.lineTo(lf.x + Math.cos(ang) * r, lf.y + Math.sin(ang) * r);
+        }
+        ctx.stroke();
+      }
 
       // Volumetric additive light shafts
       for (const r of this.lightRays) {

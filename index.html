@@ -140,14 +140,117 @@
 
           <div class="cta-row">
             <button id="btn-deploy-solo" type="button" class="btn-primary">DEPLOY SOLO</button>
-            <button id="btn-deploy-coop" type="button" class="btn-amber">2P CO-OP</button>
+            <button id="btn-open-multiplayer" type="button" class="btn-amber">MULTIPLAYER</button>
           </div>
           <div class="cta-row secondary-row">
+            <button id="btn-open-visuals" type="button" class="btn-secondary">VISUALS / MATRIX</button>
             <button id="btn-open-armory" type="button" class="btn-secondary">ARMORY FX</button>
             <button id="btn-open-board" type="button" class="btn-secondary">LEADERBOARD</button>
           </div>
           <div id="title-controller" class="title-controller hidden"></div>
           <div id="title-best" class="title-best"></div>
+        </div>
+      </section>
+
+      <!-- Visuals / Matrix & Space Customization Modal -->
+      <section id="overlay-visuals" class="overlay hidden">
+        <div class="panel modal-panel">
+          <div class="modal-head">
+            <div>
+              <div class="eyebrow">MATRIX CODE &amp; DEEP-SPACE ENGINE</div>
+              <h2 class="panel-heading">VISUALS &amp; MATRIX</h2>
+            </div>
+            <button id="btn-close-visuals" type="button" class="btn-secondary btn-sm">CLOSE</button>
+          </div>
+
+          <div class="settings-stack">
+            <div class="setting-row">
+              <div class="setting-head">
+                <label for="slider-matrix-lines">MATRIX CODE LINES</label>
+                <span id="val-matrix-lines" class="tabular setting-val">96</span>
+              </div>
+              <input id="slider-matrix-lines" type="range" min="0" max="240" step="8" value="96" class="setting-slider" />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-head">
+                <label for="slider-matrix-speed">MATRIX RAIN SPEED</label>
+                <span id="val-matrix-speed" class="tabular setting-val">1.0x</span>
+              </div>
+              <input id="slider-matrix-speed" type="range" min="0.2" max="3.0" step="0.1" value="1.0" class="setting-slider" />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-head">
+                <label for="slider-space-intensity">JWST STARFIELD &amp; NEBULA</label>
+                <span id="val-space-intensity" class="tabular setting-val">100%</span>
+              </div>
+              <input id="slider-space-intensity" type="range" min="0" max="150" step="5" value="100" class="setting-slider" />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-head"><span>MATRIX COLOR THEME</span></div>
+              <div id="matrix-color-grid" class="color-chip-grid"></div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-head"><span>GRAPHICS &amp; BLOOM QUALITY</span></div>
+              <div id="fx-quality-row" class="quality-row">
+                <button type="button" class="quality-btn" data-fx="standard">STANDARD</button>
+                <button type="button" class="quality-btn active" data-fx="ultra">ULTRA</button>
+                <button type="button" class="quality-btn" data-fx="hyper">HYPER</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Multiplayer Hub Modal -->
+      <section id="overlay-multiplayer" class="overlay hidden">
+        <div class="panel modal-panel">
+          <div class="modal-head">
+            <div>
+              <div class="eyebrow">SQUAD DEPLOYMENT HUB</div>
+              <h2 class="panel-heading">MULTIPLAYER</h2>
+            </div>
+            <button id="btn-close-multiplayer" type="button" class="btn-secondary btn-sm">CLOSE</button>
+          </div>
+
+          <div class="mp-grid">
+            <div class="mp-card">
+              <div class="mp-badge">INSTANT PLAY</div>
+              <h3 class="mp-title">2P LOCAL CO-OP</h3>
+              <p class="mp-desc">
+                Shared screen with Revive Beacons, squad energy tether, and escalated multi-front swarms.
+              </p>
+              <div class="mp-slots">
+                <div class="mp-slot"><span class="p1-dot"></span><strong>P1 VANGUARD</strong><span>WASD + Mouse / Pad 1</span></div>
+                <div class="mp-slot"><span class="p2-dot"></span><strong>P2 STRIKER</strong><span>PS5 DualSense / Arrows</span></div>
+              </div>
+              <button id="btn-deploy-coop" type="button" class="btn-amber mp-cta">LAUNCH 2P CO-OP</button>
+            </div>
+
+            <div class="mp-card">
+              <div class="mp-badge online-badge">SQUAD ROOM</div>
+              <h3 class="mp-title">SQUAD LOBBY</h3>
+              <p class="mp-desc">
+                Create or join a 6-character squad room code to coordinate co-op runs &amp; shared callsigns.
+              </p>
+              <div class="room-box">
+                <div class="room-code-row">
+                  <span id="mp-room-code" class="room-code tabular">NO ROOM</span>
+                  <button id="btn-create-room" type="button" class="btn-secondary btn-sm">CREATE</button>
+                  <button id="btn-copy-room" type="button" class="btn-secondary btn-sm hidden">COPY</button>
+                </div>
+                <div class="room-join-row">
+                  <input id="input-room-code" type="text" maxlength="8" placeholder="RRN-XXXX" class="callsign-input room-input" />
+                  <button id="btn-join-room" type="button" class="btn-secondary btn-sm">JOIN</button>
+                </div>
+                <div id="mp-room-status" class="room-status">Create a room or enter a friend's squad code.</div>
+              </div>
+              <button id="btn-launch-squad" type="button" class="btn-primary mp-cta">DEPLOY SQUAD</button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -216,6 +319,7 @@
           <h2 class="panel-heading">PAUSED</h2>
           <div class="cta-row">
             <button id="btn-resume" type="button" class="btn-primary">RESUME</button>
+            <button id="btn-pause-visuals" type="button" class="btn-secondary">VISUALS</button>
             <button id="btn-restart-pause" type="button" class="btn-secondary">NEW RUN</button>
           </div>
         </div>

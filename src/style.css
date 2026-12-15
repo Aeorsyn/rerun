@@ -965,7 +965,228 @@ body {
   color: var(--accent-emerald);
 }
 
+/* ================= VISUALS / MATRIX SETTINGS ================= */
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.setting-row {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+
+.setting-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.setting-val {
+  color: var(--accent-cyan);
+  font-size: 12px;
+}
+
+.setting-slider {
+  width: 100%;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+
+.color-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.color-chip {
+  background: rgba(10, 17, 30, 0.85);
+  border: 1px solid var(--line-subtle);
+  border-radius: 5px;
+  padding: 7px 8px;
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.color-chip.active {
+  border-color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.quality-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.quality-btn {
+  background: rgba(10, 17, 30, 0.85);
+  border: 1px solid var(--line-subtle);
+  border-radius: 5px;
+  padding: 8px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.quality-btn.active {
+  color: var(--text-main);
+  border-color: var(--accent-emerald);
+  background: rgba(16, 185, 129, 0.16);
+}
+
+/* ================= MULTIPLAYER HUB ================= */
+.mp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.mp-card {
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mp-badge {
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: var(--accent-amber);
+  background: rgba(249, 115, 22, 0.15);
+  border: 1px solid rgba(249, 115, 22, 0.4);
+}
+
+.online-badge {
+  color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+.mp-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.mp-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.mp-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mp-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  background: rgba(7, 12, 22, 0.7);
+  border: 1px solid rgba(148, 179, 214, 0.14);
+  border-radius: 5px;
+  padding: 7px 9px;
+}
+
+.mp-slot span:last-child {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.p1-dot,
+.p2-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.p1-dot {
+  background: var(--accent-cyan);
+  box-shadow: 0 0 8px var(--accent-cyan);
+}
+
+.p2-dot {
+  background: var(--accent-amber);
+  box-shadow: 0 0 8px var(--accent-amber);
+}
+
+.room-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.room-code-row,
+.room-join-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.room-code {
+  flex: 1;
+  background: rgba(7, 12, 22, 0.85);
+  border: 1px solid var(--line-subtle);
+  border-radius: 5px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-cyan);
+  letter-spacing: 0.12em;
+}
+
+.room-input {
+  width: auto;
+  flex: 1;
+}
+
+.room-status {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--accent-emerald);
+  min-height: 14px;
+}
+
+.mp-cta {
+  margin-top: auto;
+  width: 100%;
+}
+
 @media (max-width: 780px) {
+  .mp-grid,
+  .color-chip-grid {
+    grid-template-columns: 1fr;
+  }
   .hud {
     padding: 10px 12px;
   }

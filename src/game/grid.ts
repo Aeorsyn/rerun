@@ -1,7 +1,9 @@
+import { DEFAULT_VISUAL_SETTINGS, MATRIX_COLOR_PRESETS, type VisualSettings } from './settings';
+
 /**
  * True Geometry Wars-style Spring-Mass Warping Grid
- * Layered over a deep-universe Matrix floating code field + dark tactical floor,
- * with glowing lattice intersection nodes and dual-pass additive neon bloom.
+ * Layered over a JWST-inspired deep-space starfield & cosmic nebula universe
+ * + customizable Matrix floating code rain + glowing lattice intersection nodes.
  */
 
 interface GridPoint {
@@ -14,13 +16,27 @@ interface GridPoint {
   invMass: number;
 }
 
-interface StarMote {
+interface DeepStar {
   x: number;
   y: number;
   depth: number;
   size: number;
   alpha: number;
-  hueOffset: number;
+  color: string;
+  twinklePhase: number;
+  twinkleSpeed: number;
+  diffraction: boolean; // JWST 6-point hexagonal diffraction spike star!
+}
+
+interface CosmicComet {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  len: number;
+  life: number;
+  maxLife: number;
+  color: string;
 }
 
 interface MatrixStream {
@@ -34,6 +50,7 @@ interface MatrixStream {
 }
 
 const MATRIX_GLYPHS = '0123456789ABCDEFアイウエオカキクケコサシスセソタチツテトナニヌネノΣΔΩλΨ01';
+const JWST_STAR_COLORS = ['#e0f2fe', '#ffffff', '#fde68a', '#bae6fd', '#fed7aa', '#c7d2fe'];
 
 export class SpringGrid {
   width: number;
@@ -43,20 +60,17 @@ export class SpringGrid {
   cellW: number;
   cellH: number;
   private points: GridPoint[];
-  private stars: StarMote[];
+  private stars: DeepStar[];
   private streams: MatrixStream[];
+  private comets: CosmicComet[] = [];
+  private nebulaCanvas: HTMLCanvasElement | null = null;
+  private settings: VisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
   private elapsed = 0;
+  private cometTimer = 2.5;
   private pulseX = 0;
   private pulseY = 0;
   private pulseRadius = 0;
   private pulseAlpha = 0;
-
-  triggerMatrixPulse(x: number, y: number): void {
-    this.pulseX = x;
-    this.pulseY = y;
-    this.pulseRadius = 10;
-    this.pulseAlpha = 1.0;
-  }
 
   constructor(width: number, height: number, cols = 48, rows = 30) {
     this.width = width;
@@ -69,6 +83,96 @@ export class SpringGrid {
     this.stars = [];
     this.streams = [];
     this.rebuildGeometry();
+    this.bakeNebulaLayer();
+  }
+
+  applySettings(next: VisualSettings): void {
+    const linesChanged = next.matrixLines !== this.settings.matrixLines;
+    this.settings = { ...next };
+    if (linesChanged) {
+      this.rebuildStreams();
+    }
+  }
+
+  triggerMatrixPulse(x: number, y: number): void {
+    this.pulseX = x;
+    this.pulseY = y;
+    this.pulseRadius = 10;
+    this.pulseAlpha = 1.0;
+  }
+
+  /**
+   * Pre-bakes a JWST Carina / Pillars of Creation inspired cosmic nebula backdrop
+   * onto an offscreen canvas so it renders at 0 CPU/GPU cost every frame.
+   */
+  private bakeNebulaLayer(): void {
+    if (typeof document === 'undefined') return;
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 640;
+    const g = c.getContext('2d');
+    if (!g) return;
+
+    g.clearRect(0, 0, c.width, c.height);
+
+    // Rich deep-field cosmic clouds (sapphire, teal, copper-gold, magenta-crimson dust)
+    const clouds = [
+      { x: 240, y: 210, r: 340, c0: 'rgba(14, 116, 144, 0.24)', c1: 'rgba(15, 23, 42, 0)' },
+      { x: 760, y: 420, r: 380, c0: 'rgba(194, 65, 12, 0.20)', c1: 'rgba(15, 23, 42, 0)' },
+      { x: 540, y: 260, r: 300, c0: 'rgba(30, 64, 175, 0.22)', c1: 'rgba(15, 23, 42, 0)' },
+      { x: 820, y: 150, r: 260, c0: 'rgba(157, 23, 77, 0.17)', c1: 'rgba(15, 23, 42, 0)' },
+      { x: 280, y: 490, r: 290, c0: 'rgba(202, 138, 4, 0.14)', c1: 'rgba(15, 23, 42, 0)' },
+    ];
+    for (const cl of clouds) {
+      const grad = g.createRadialGradient(cl.x, cl.y, 12, cl.x, cl.y, cl.r);
+      grad.addColorStop(0, cl.c0);
+      grad.addColorStop(0.55, cl.c0.replace(/0\.\d+\)/, '0.07)'));
+      grad.addColorStop(1, cl.c1);
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(cl.x, cl.y, cl.r, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // Distant JWST spiral galaxies (tiny tilted glowing ellipses in deep space)
+    for (let i = 0; i < 14; i++) {
+      const gx = 70 + Math.random() * (c.width - 140);
+      const gy = 60 + Math.random() * (c.height - 120);
+      const rx = 8 + Math.random() * 18;
+      const ry = rx * (0.28 + Math.random() * 0.25);
+      g.save();
+      g.translate(gx, gy);
+      g.rotate(Math.random() * Math.PI);
+      const gg = g.createRadialGradient(0, 0, 1, 0, 0, rx);
+      gg.addColorStop(0, 'rgba(255, 248, 220, 0.55)');
+      gg.addColorStop(0.45, i % 2 === 0 ? 'rgba(125, 211, 252, 0.22)' : 'rgba(251, 146, 60, 0.22)');
+      gg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gg;
+      g.scale(1, ry / rx);
+      g.beginPath();
+      g.arc(0, 0, rx, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+
+    this.nebulaCanvas = c;
+  }
+
+  private rebuildStreams(): void {
+    const areaRatio = Math.min(3.5, Math.sqrt((this.width * this.height) / (2400 * 1500)));
+    const streamCount = Math.round(this.settings.matrixLines * areaRatio);
+    this.streams = [];
+    for (let i = 0; i < streamCount; i++) {
+      this.streams.push({
+        x: (i / Math.max(1, streamCount)) * this.width + (Math.random() - 0.5) * 34,
+        y: Math.random() * this.height,
+        speed: 32 + Math.random() * 72,
+        depth: 0.22 + Math.random() * 0.38,
+        length: 6 + Math.floor(Math.random() * 11),
+        fontSize: 11 + Math.floor(Math.random() * 5),
+        seed: Math.floor(Math.random() * 9999),
+      });
+    }
   }
 
   private rebuildGeometry(): void {
@@ -93,43 +197,31 @@ export class SpringGrid {
       }
     }
 
-    // Scale deep-space stars & Matrix code streams cleanly with world area
+    // JWST Deep-Field Starfield (3 parallax layers + 6-point diffraction stars)
     const areaRatio = Math.min(4.5, (this.width * this.height) / (2400 * 1500));
-    const starCount = Math.round(150 * areaRatio);
+    const starCount = Math.round(280 * areaRatio);
     this.stars = [];
     for (let i = 0; i < starCount; i++) {
+      const bright = i % 16 === 0;
       this.stars.push({
         x: Math.random() * this.width,
         y: Math.random() * this.height,
-        depth: 0.16 + Math.random() * 0.44,
-        size: 1 + Math.random() * 2.0,
-        alpha: 0.14 + Math.random() * 0.3,
-        hueOffset: (Math.random() - 0.5) * 50,
+        depth: bright ? 0.35 + Math.random() * 0.28 : 0.1 + Math.random() * 0.42,
+        size: bright ? 2.4 + Math.random() * 1.4 : 0.9 + Math.random() * 1.6,
+        alpha: bright ? 0.85 : 0.2 + Math.random() * 0.55,
+        color: JWST_STAR_COLORS[i % JWST_STAR_COLORS.length],
+        twinklePhase: Math.random() * Math.PI * 2,
+        twinkleSpeed: 1.5 + Math.random() * 3.5,
+        diffraction: bright,
       });
     }
 
-    const streamCount = Math.min(180, Math.round(68 * Math.sqrt(areaRatio)));
-    this.streams = [];
-    for (let i = 0; i < streamCount; i++) {
-      this.streams.push({
-        x: (i / streamCount) * this.width + (Math.random() - 0.5) * 36,
-        y: Math.random() * this.height,
-        speed: 32 + Math.random() * 68,
-        depth: 0.22 + Math.random() * 0.38,
-        length: 6 + Math.floor(Math.random() * 10),
-        fontSize: 11 + Math.floor(Math.random() * 5),
-        seed: Math.floor(Math.random() * 9999),
-      });
-    }
+    this.rebuildStreams();
   }
 
-  /**
-   * Drastically expands the arena lattice while capping node density for silky 60-144 FPS.
-   */
   expandTo(newWidth: number, newHeight: number): void {
     this.width = newWidth;
     this.height = newHeight;
-    // Cap spring lattice at 88x55 nodes so even massive 6000x3750+ arenas run effortlessly
     this.cols = Math.min(88, Math.max(48, Math.round(newWidth / 58)));
     this.rows = Math.min(55, Math.max(30, Math.round(newHeight / 58)));
     this.rebuildGeometry();
@@ -228,13 +320,40 @@ export class SpringGrid {
       this.pulseAlpha = Math.max(0, this.pulseAlpha - dt * 1.15);
     }
 
-    // Advance deep-universe Matrix code columns
+    // Advance deep-universe Matrix code columns at configured speed
+    const speedMult = this.settings.matrixSpeed;
     for (const s of this.streams) {
-      s.y += s.speed * dt;
+      s.y += s.speed * speedMult * dt;
       if (s.y - s.length * (s.fontSize + 4) > this.height + 120) {
         s.y = -40 - Math.random() * 160;
       }
     }
+
+    // Shooting cosmic comets in the space background
+    if (this.settings.spaceIntensity > 0.1) {
+      this.cometTimer -= dt;
+      if (this.cometTimer <= 0 && this.comets.length < 4) {
+        this.cometTimer = 2.4 + Math.random() * 3.5;
+        const angle = 0.35 + Math.random() * 0.55;
+        const spd = 420 + Math.random() * 320;
+        this.comets.push({
+          x: Math.random() * this.width,
+          y: Math.random() * this.height * 0.5,
+          vx: Math.cos(angle) * spd,
+          vy: Math.sin(angle) * spd,
+          len: 75 + Math.random() * 85,
+          life: 1.4,
+          maxLife: 1.4,
+          color: Math.random() > 0.4 ? '#bae6fd' : '#fde68a',
+        });
+      }
+    }
+    this.comets = this.comets.filter((c) => {
+      c.life -= dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      return c.life > 0;
+    });
 
     const stiffnessAnchor = 26;
     const stiffnessNeighbor = 19;
@@ -277,6 +396,13 @@ export class SpringGrid {
     }
   }
 
+  private resolveMatrixHue(sectorHue: number): { hue: number; sat: number } {
+    if (this.settings.matrixColor === 'white') return { hue: 210, sat: 18 };
+    if (this.settings.matrixColor === 'sector') return { hue: sectorHue, sat: 95 };
+    const found = MATRIX_COLOR_PRESETS.find((p) => p.id === this.settings.matrixColor);
+    return { hue: found?.hue ?? 148, sat: 95 };
+  }
+
   render(
     ctx: CanvasRenderingContext2D,
     viewLeft: number,
@@ -289,66 +415,115 @@ export class SpringGrid {
   ): void {
     const midX = this.width * 0.5;
     const midY = this.height * 0.5;
+    const spaceInt = this.settings.spaceIntensity;
 
-    // 1. Deep void space base
-    ctx.fillStyle = '#04070d';
+    // 1. Deep-space void base
+    ctx.fillStyle = '#03050a';
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // Subtle deep-universe nebular glow
-    const amb = ctx.createRadialGradient(midX, midY, 140, midX, midY, this.width * 0.62);
-    amb.addColorStop(0, `hsla(${sectorHue}, 75%, 24%, 0.14)`);
-    amb.addColorStop(0.55, 'rgba(6, 18, 22, 0.10)');
-    amb.addColorStop(1, 'rgba(2, 4, 9, 0.45)');
-    ctx.fillStyle = amb;
-    ctx.fillRect(0, 0, this.width, this.height);
-
-    // 2. Parallax deep-space stars
-    ctx.save();
-    for (const s of this.stars) {
-      const sx = s.x + (camX - midX) * s.depth * 0.38;
-      const sy = s.y + (camY - midY) * s.depth * 0.38;
-      if (sx < viewLeft || sx > viewRight || sy < viewTop || sy > viewBottom) continue;
-      ctx.fillStyle = `hsla(${(sectorHue + s.hueOffset + 360) % 360}, 85%, 72%, ${s.alpha})`;
-      ctx.fillRect(sx, sy, s.size, s.size);
+    // 2. JWST-inspired cosmic nebula clouds & distant galaxies (pre-baked, 0 FPS cost!)
+    if (this.nebulaCanvas && spaceInt > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, spaceInt * 0.85);
+      const px = (camX - midX) * 0.14;
+      const py = (camY - midY) * 0.14;
+      ctx.drawImage(this.nebulaCanvas, px, py, this.width, this.height);
+      ctx.restore();
     }
-    ctx.restore();
 
-    // 3. Matrix-style floating code streams in the universe behind the grid
-    ctx.save();
-    ctx.textAlign = 'center';
-    const matrixHue = (146 + (sectorHue - 198) * 0.25 + 360) % 360;
-    const tick = Math.floor(this.elapsed * 5);
-    for (const s of this.streams) {
-      const sx = s.x + (camX - midX) * s.depth * 0.42;
-      const syHead = s.y + (camY - midY) * s.depth * 0.24;
-      const step = s.fontSize + 4;
-      if (sx < viewLeft - 40 || sx > viewRight + 40) continue;
-      if (syHead < viewTop - 40 || syHead - s.length * step > viewBottom + 40) continue;
+    // 3. Multi-layer parallax JWST deep-field starfield with 6-point hexagonal diffraction spikes
+    if (spaceInt > 0.02) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const s of this.stars) {
+        const sx = s.x + (camX - midX) * s.depth * 0.42;
+        const sy = s.y + (camY - midY) * s.depth * 0.42;
+        if (sx < viewLeft - 24 || sx > viewRight + 24 || sy < viewTop - 24 || sy > viewBottom + 24) continue;
+        const twinkle = 0.72 + 0.28 * Math.sin(this.elapsed * s.twinkleSpeed + s.twinklePhase);
+        const alpha = Math.min(1, s.alpha * twinkle * spaceInt);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(sx, sy, s.size * 0.55, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.font = `700 ${s.fontSize}px "JetBrains Mono", monospace`;
-      const pulseHit =
-        this.pulseAlpha > 0.02
-          ? Math.max(0, 1 - Math.abs(Math.hypot(sx - this.pulseX, syHead - this.pulseY) - this.pulseRadius) / 180) *
-            this.pulseAlpha
-          : 0;
-      for (let i = 0; i < s.length; i++) {
-        const gy = syHead - i * step;
-        if (gy < viewTop - 20 || gy > viewBottom + 20) continue;
-        const fade = 1 - i / s.length;
-        const ch = MATRIX_GLYPHS[(s.seed + i * 7 + (i === 0 ? tick : Math.floor(tick / 3))) % MATRIX_GLYPHS.length];
-        if (pulseHit > 0.15) {
-          ctx.fillStyle = `hsla(${matrixHue}, 100%, ${Math.round(78 + pulseHit * 20)}%, ${(0.35 + pulseHit * 0.55).toFixed(3)})`;
-        } else if (i === 0) {
-          ctx.fillStyle = `hsla(${matrixHue}, 100%, 82%, 0.42)`;
-        } else {
-          ctx.fillStyle = `hsla(${matrixHue}, 92%, 52%, ${(fade * 0.24).toFixed(3)})`;
+        // Signature JWST 6-point diffraction spikes on bright stars
+        if (s.diffraction) {
+          const spikeLen = s.size * 4.2 * twinkle;
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = 0.9;
+          ctx.globalAlpha = alpha * 0.6;
+          ctx.beginPath();
+          for (let k = 0; k < 3; k++) {
+            const a = (k / 3) * Math.PI + Math.PI / 6;
+            const dx = Math.cos(a) * spikeLen;
+            const dy = Math.sin(a) * spikeLen;
+            ctx.moveTo(sx - dx, sy - dy);
+            ctx.lineTo(sx + dx, sy + dy);
+          }
+          ctx.stroke();
         }
-        ctx.fillText(ch, sx, gy);
       }
-    }
-    ctx.restore();
 
-    // 4. Tactical floor range rings & center crosshair
+      // Shooting cosmic comets
+      for (const c of this.comets) {
+        const a = Math.max(0, c.life / c.maxLife) * Math.min(1, spaceInt);
+        const ang = Math.atan2(c.vy, c.vx);
+        const tx = c.x - Math.cos(ang) * c.len;
+        const ty = c.y - Math.sin(ang) * c.len;
+        const grad = ctx.createLinearGradient(c.x, c.y, tx, ty);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.25, c.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = a * 0.7;
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4. Customizable Matrix-style floating code streams in the universe behind the grid
+    if (this.streams.length > 0) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      const { hue: matrixHue, sat: matrixSat } = this.resolveMatrixHue(sectorHue);
+      const tick = Math.floor(this.elapsed * 5 * Math.max(0.5, this.settings.matrixSpeed));
+      for (const s of this.streams) {
+        const sx = s.x + (camX - midX) * s.depth * 0.42;
+        const syHead = s.y + (camY - midY) * s.depth * 0.24;
+        const step = s.fontSize + 4;
+        if (sx < viewLeft - 40 || sx > viewRight + 40) continue;
+        if (syHead < viewTop - 40 || syHead - s.length * step > viewBottom + 40) continue;
+
+        ctx.font = `700 ${s.fontSize}px "JetBrains Mono", monospace`;
+        const pulseHit =
+          this.pulseAlpha > 0.02
+            ? Math.max(0, 1 - Math.abs(Math.hypot(sx - this.pulseX, syHead - this.pulseY) - this.pulseRadius) / 180) *
+              this.pulseAlpha
+            : 0;
+        for (let i = 0; i < s.length; i++) {
+          const gy = syHead - i * step;
+          if (gy < viewTop - 20 || gy > viewBottom + 20) continue;
+          const fade = 1 - i / s.length;
+          const ch = MATRIX_GLYPHS[(s.seed + i * 7 + (i === 0 ? tick : Math.floor(tick / 3))) % MATRIX_GLYPHS.length];
+          if (pulseHit > 0.15) {
+            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, ${Math.round(78 + pulseHit * 20)}%, ${(0.35 + pulseHit * 0.55).toFixed(3)})`;
+          } else if (i === 0) {
+            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, 84%, 0.46)`;
+          } else {
+            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, 54%, ${(fade * 0.26).toFixed(3)})`;
+          }
+          ctx.fillText(ch, sx, gy);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 5. Tactical floor range rings & center crosshair
     ctx.save();
     ctx.strokeStyle = `hsla(${sectorHue}, 65%, 60%, 0.11)`;
     ctx.lineWidth = 1.8;
@@ -368,13 +543,12 @@ export class SpringGrid {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 5. Visible slice of the enhanced Matrix warping spring grid
+    // 6. Visible slice of the enhanced Matrix warping spring grid
     const minC = Math.max(0, Math.floor(viewLeft / this.cellW) - 1);
     const maxC = Math.min(this.cols, Math.ceil(viewRight / this.cellW) + 1);
     const minR = Math.max(0, Math.floor(viewTop / this.cellH) - 1);
     const maxR = Math.min(this.rows, Math.ceil(viewBottom / this.cellH) + 1);
 
-    // Base fine matrix lines
     ctx.lineWidth = 1;
     ctx.strokeStyle = `hsla(${sectorHue}, 82%, 52%, 0.19)`;
     ctx.beginPath();
@@ -396,7 +570,6 @@ export class SpringGrid {
     }
     ctx.stroke();
 
-    // Major matrix sector lines (every 4 cells)
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = `hsla(${sectorHue}, 92%, 62%, 0.34)`;
     ctx.beginPath();
@@ -420,7 +593,7 @@ export class SpringGrid {
     }
     ctx.stroke();
 
-    // Glowing intersection nodes on major matrix vertices
+    // Glowing intersection nodes + dual-pass additive bloom on warped lines
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let r = minR; r <= maxR; r++) {
@@ -437,7 +610,6 @@ export class SpringGrid {
       }
     }
 
-    // Dual-pass additive bloom on warped spring lines
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
         const p = this.points[this.idx(c, r)];
@@ -467,7 +639,7 @@ export class SpringGrid {
       }
     }
 
-    // 6. Glowing matrix perimeter barrier
+    // 7. Glowing matrix perimeter barrier
     ctx.strokeStyle = `hsla(${sectorHue}, 100%, 58%, 0.36)`;
     ctx.lineWidth = 12;
     ctx.strokeRect(4, 4, this.width - 8, this.height - 8);

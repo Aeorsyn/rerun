@@ -11,6 +11,7 @@ import {
 } from './game/cosmetics';
 import { RerunEngine } from './game/engine';
 import { fetchLeaderboard, loadCallsign, submitScore, type LeaderboardEntry } from './game/leaderboard';
+import { MATRIX_COLOR_PRESETS, type FxQuality, type MatrixColorMode } from './game/settings';
 import type { RunSummary } from './game/types';
 
 function formatTime(sec: number): string {
@@ -298,8 +299,129 @@ function bindHudButton(id: string, handler: () => void): void {
   });
 }
 
+const overlayVisuals = document.getElementById('overlay-visuals')!;
+const overlayMultiplayer = document.getElementById('overlay-multiplayer')!;
+const sliderMatrixLines = document.getElementById('slider-matrix-lines') as HTMLInputElement;
+const sliderMatrixSpeed = document.getElementById('slider-matrix-speed') as HTMLInputElement;
+const sliderSpaceIntensity = document.getElementById('slider-space-intensity') as HTMLInputElement;
+const valMatrixLines = document.getElementById('val-matrix-lines')!;
+const valMatrixSpeed = document.getElementById('val-matrix-speed')!;
+const valSpaceIntensity = document.getElementById('val-space-intensity')!;
+const matrixColorGrid = document.getElementById('matrix-color-grid')!;
+const fxQualityRow = document.getElementById('fx-quality-row')!;
+
+function renderVisualsMenu(): void {
+  const s = engine.getVisualSettings();
+  sliderMatrixLines.value = String(s.matrixLines);
+  valMatrixLines.textContent = s.matrixLines === 0 ? 'OFF' : String(s.matrixLines);
+  sliderMatrixSpeed.value = s.matrixSpeed.toFixed(1);
+  valMatrixSpeed.textContent = `${s.matrixSpeed.toFixed(1)}x`;
+  sliderSpaceIntensity.value = String(Math.round(s.spaceIntensity * 100));
+  valSpaceIntensity.textContent = `${Math.round(s.spaceIntensity * 100)}%`;
+
+  matrixColorGrid.innerHTML = MATRIX_COLOR_PRESETS.map(
+    (p) => `
+      <button type="button" class="color-chip ${p.id === s.matrixColor ? 'active' : ''}" data-mcolor="${p.id}">
+        <span class="swatch" style="background:${p.hex}"></span>
+        <span>${p.label}</span>
+      </button>`
+  ).join('');
+
+  fxQualityRow.querySelectorAll<HTMLButtonElement>('[data-fx]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.fx === s.fxQuality);
+  });
+}
+
+sliderMatrixLines.addEventListener('input', () => {
+  const lines = Number(sliderMatrixLines.value);
+  valMatrixLines.textContent = lines === 0 ? 'OFF' : String(lines);
+  engine.setVisualSettings({ ...engine.getVisualSettings(), matrixLines: lines });
+});
+
+sliderMatrixSpeed.addEventListener('input', () => {
+  const speed = Number(sliderMatrixSpeed.value);
+  valMatrixSpeed.textContent = `${speed.toFixed(1)}x`;
+  engine.setVisualSettings({ ...engine.getVisualSettings(), matrixSpeed: speed });
+});
+
+sliderSpaceIntensity.addEventListener('input', () => {
+  const pct = Number(sliderSpaceIntensity.value);
+  valSpaceIntensity.textContent = `${pct}%`;
+  engine.setVisualSettings({ ...engine.getVisualSettings(), spaceIntensity: pct / 100 });
+});
+
+matrixColorGrid.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-mcolor]');
+  if (!btn) return;
+  engine.setVisualSettings({ ...engine.getVisualSettings(), matrixColor: btn.dataset.mcolor as MatrixColorMode });
+  renderVisualsMenu();
+});
+
+fxQualityRow.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-fx]');
+  if (!btn) return;
+  engine.setVisualSettings({ ...engine.getVisualSettings(), fxQuality: btn.dataset.fx as FxQuality });
+  renderVisualsMenu();
+});
+
+// ================= MULTIPLAYER ROOM HUB =================
+const mpRoomCode = document.getElementById('mp-room-code')!;
+const mpRoomStatus = document.getElementById('mp-room-status')!;
+const btnCopyRoom = document.getElementById('btn-copy-room')!;
+const inputRoomCode = document.getElementById('input-room-code') as HTMLInputElement;
+let activeRoomCode = '';
+
+bindHudButton('btn-open-visuals', () => {
+  renderVisualsMenu();
+  overlayVisuals.classList.remove('hidden');
+});
+bindHudButton('btn-pause-visuals', () => {
+  renderVisualsMenu();
+  overlayVisuals.classList.remove('hidden');
+});
+bindHudButton('btn-close-visuals', () => overlayVisuals.classList.add('hidden'));
+
+bindHudButton('btn-open-multiplayer', () => overlayMultiplayer.classList.remove('hidden'));
+bindHudButton('btn-close-multiplayer', () => overlayMultiplayer.classList.add('hidden'));
+
+bindHudButton('btn-create-room', () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = 'RRN-';
+  for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  activeRoomCode = code;
+  mpRoomCode.textContent = code;
+  btnCopyRoom.classList.remove('hidden');
+  mpRoomStatus.textContent = `SQUAD ROOM ${code} READY — SHARE CODE OR LAUNCH CO-OP`;
+});
+
+bindHudButton('btn-copy-room', () => {
+  if (!activeRoomCode) return;
+  void navigator.clipboard?.writeText(activeRoomCode).catch(() => {});
+  mpRoomStatus.textContent = `COPIED ${activeRoomCode} TO CLIPBOARD`;
+});
+
+bindHudButton('btn-join-room', () => {
+  const clean = inputRoomCode.value.toUpperCase().trim();
+  if (clean.length < 4) {
+    mpRoomStatus.textContent = 'ENTER A VALID ROOM CODE (E.G. RRN-7X4K)';
+    return;
+  }
+  activeRoomCode = clean;
+  mpRoomCode.textContent = clean;
+  btnCopyRoom.classList.remove('hidden');
+  mpRoomStatus.textContent = `SYNCED TO SQUAD ${clean} — READY TO DEPLOY`;
+});
+
+bindHudButton('btn-launch-squad', () => {
+  overlayMultiplayer.classList.add('hidden');
+  engine.startNewRun(true);
+});
+
 bindHudButton('btn-deploy-solo', () => engine.startNewRun(false));
-bindHudButton('btn-deploy-coop', () => engine.startNewRun(true));
+bindHudButton('btn-deploy-coop', () => {
+  overlayMultiplayer.classList.add('hidden');
+  engine.startNewRun(true);
+});
 bindHudButton('btn-open-armory', () => {
   renderArmory();
   overlayArmory.classList.remove('hidden');
