@@ -1,0 +1,9 @@
+[package]
+name = "rerun-linux"
+version = "0.4.0"
+edition = "2021"
+description = "Self-contained native Linux x86_64 executable for RERUN"
+
+[[bin]]
+name = "rerun"
+path = "src/main.rs"

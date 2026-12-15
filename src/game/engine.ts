@@ -1737,6 +1737,20 @@ export class RerunEngine {
           } else {
             e.vx = e.chargeDirX * e.speed * 3.5;
             e.vy = e.chargeDirY * e.speed * 3.5;
+            if (Math.random() < 0.7 && this.particles.length < 660) {
+              this.particles.push({
+                x: e.x,
+                y: e.y,
+                vx: -e.vx * 0.12,
+                vy: -e.vy * 0.12,
+                size: 2.6,
+                life: 0.2,
+                maxLife: 0.2,
+                color: '#fef08a',
+                drag: 0.9,
+                spark: true,
+              });
+            }
             if (e.stateTimer <= 0) {
               e.charging = false;
               e.stateTimer = 1.65;
@@ -2496,6 +2510,32 @@ export class RerunEngine {
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(lx, ly, 210, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Dynamic floor light pools beneath boss/heavy enemies & powerups (grounding them in the grid!)
+      if (this.visualSettings.fxQuality !== 'standard') {
+        for (const e of this.enemies) {
+          if (e.spawnTimer > 0) continue;
+          if (e.kind !== 'juggernaut' && e.kind !== 'dreadnought' && e.kind !== 'gravityWell' && e.kind !== 'stalker') continue;
+          if (e.x < viewLeft || e.x > viewRight || e.y < viewTop || e.y > viewBottom) continue;
+          const rad = e.radius * 3.4;
+          const g = ctx.createRadialGradient(e.x, e.y, 4, e.x, e.y, rad);
+          g.addColorStop(0, e.glow.replace(/[\d.]+\)$/, '0.24)'));
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (const pu of this.powerups) {
+          const g = ctx.createRadialGradient(pu.x, pu.y, 3, pu.x, pu.y, 72);
+          g.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(pu.x, pu.y, 72, 0, Math.PI * 2);
           ctx.fill();
         }
       }

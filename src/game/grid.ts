@@ -639,13 +639,58 @@ export class SpringGrid {
       }
     }
 
-    // 7. Glowing matrix perimeter barrier
+    // 7. Glowing matrix perimeter barrier + racing plasma current pulses + corner beacons
     ctx.strokeStyle = `hsla(${sectorHue}, 100%, 58%, 0.36)`;
     ctx.lineWidth = 12;
     ctx.strokeRect(4, 4, this.width - 8, this.height - 8);
     ctx.strokeStyle = `hsla(${sectorHue}, 100%, 74%, 0.95)`;
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, this.width - 8, this.height - 8);
+
+    // Racing plasma energy pulses along all 4 perimeter walls
+    const pulseT = (this.elapsed * 0.24) % 1;
+    const pulseLen = 220;
+    const drawEdgePulse = (x1: number, y1: number, x2: number, y2: number) => {
+      const g = ctx.createLinearGradient(x1, y1, x2, y2);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(0.5, '#ffffff');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    };
+    const pxTop = pulseT * this.width;
+    drawEdgePulse(pxTop - pulseLen, 4, pxTop + pulseLen, 4);
+    const pxBot = (1 - pulseT) * this.width;
+    drawEdgePulse(pxBot - pulseLen, this.height - 4, pxBot + pulseLen, this.height - 4);
+    const pyLeft = (1 - pulseT) * this.height;
+    drawEdgePulse(4, pyLeft - pulseLen, 4, pyLeft + pulseLen);
+    const pyRight = pulseT * this.height;
+    drawEdgePulse(this.width - 4, pyRight - pulseLen, this.width - 4, pyRight + pulseLen);
+
+    // 4 pulsing tactical corner beacon emitters
+    const beaconR = 14 + Math.sin(this.elapsed * 5) * 4;
+    const corners = [
+      [14, 14],
+      [this.width - 14, 14],
+      [14, this.height - 14],
+      [this.width - 14, this.height - 14],
+    ];
+    for (const [cx, cy] of corners) {
+      if (cx < viewLeft - 40 || cx > viewRight + 40 || cy < viewTop - 40 || cy > viewBottom + 40) continue;
+      ctx.strokeStyle = `hsla(${sectorHue}, 100%, 75%, 0.72)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, beaconR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 }
