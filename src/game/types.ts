@@ -14,7 +14,9 @@ export type EnemyKind =
   | 'gravityWell'
   | 'proton'
   | 'lancer'
-  | 'dreadnought';
+  | 'dreadnought'
+  | 'juggernaut'
+  | 'stalker';
 
 export type PowerupKind =
   | 'overclock'

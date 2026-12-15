@@ -901,13 +901,46 @@ export class RerunEngine {
     this.emitHud();
   }
 
+  private campTimer = 0;
+  private campAnchorX = WORLD_W * 0.5;
+  private campAnchorY = WORLD_H * 0.5;
+
   private updateWaveDirector(dt: number): void {
     const threat = endlessThreatScale(this.survivalTime) * (this.coopMode ? 1.25 : 1);
-    const maxEnemies = Math.min(230, Math.floor((this.coopMode ? 36 : 26) + this.survivalTime * 0.7));
+    const lateBoost = Math.max(0, this.sector - 5);
+    const maxEnemies = Math.min(380, Math.floor((this.coopMode ? 42 : 30) + this.survivalTime * 1.15 + lateBoost * 24));
+
+    // Anti-camp pressure: if survivor stays in one spot for >3.2s in Sector 3+, spawn flanking hunters!
+    if (this.sector >= 3 && this.p1.alive && !this.p1.downed) {
+      const moved = Math.hypot(this.p1.x - this.campAnchorX, this.p1.y - this.campAnchorY);
+      if (moved < 95) {
+        this.campTimer += dt;
+        if (this.campTimer >= 3.2) {
+          this.campTimer = 0;
+          const ringCount = Math.min(8, 3 + Math.floor(this.sector * 0.6));
+          for (let i = 0; i < ringCount; i++) {
+            const a = (i / ringCount) * Math.PI * 2 + Math.random() * 0.25;
+            const sx = Math.max(60, Math.min(WORLD_W - 60, this.p1.x + Math.cos(a) * 320));
+            const sy = Math.max(60, Math.min(WORLD_H - 60, this.p1.y + Math.sin(a) * 320));
+            const antiKind: EnemyKind = i % 2 === 0 && this.sector >= 5 ? 'stalker' : 'lancer';
+            this.enemies.push(createEnemy(antiKind, sx, sy, threat));
+          }
+          if (this.sector >= 6) {
+            const jPos = this.pickSafeSpawnPos(340);
+            this.enemies.push(createEnemy('juggernaut', jPos.x, jPos.y, threat));
+          }
+          this.pushCallout(this.p1.x, this.p1.y - 42, 'HUNTER LOCK — KEEP MOVING!', '#ff2e63', 13);
+        }
+      } else {
+        this.campTimer = 0;
+        this.campAnchorX = this.p1.x;
+        this.campAnchorY = this.p1.y;
+      }
+    }
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-      const batch = Math.min(9, 1 + Math.floor(threat * 1.15));
+      const batch = Math.min(16, 2 + Math.floor(threat * 1.35) + lateBoost);
       for (let i = 0; i < batch; i++) {
         const kind = this.pickEnemyKind(this.survivalTime);
         const pos = this.pickSafeSpawnPos(240);
@@ -917,14 +950,19 @@ export class RerunEngine {
           this.enemies.push(createEnemy(kind, pos.x, pos.y, threat));
         }
       }
-      this.spawnTimer = Math.max(0.22, 1.32 / Math.pow(threat, 0.72));
+      this.spawnTimer = Math.max(0.11, 1.25 / Math.pow(threat, 0.78));
     }
 
     this.ambushTimer -= dt;
     if (this.ambushTimer <= 0 && this.enemies.length < maxEnemies) {
-      this.ambushTimer = Math.max(10, 22 - this.sector * 0.9);
-      const count = Math.min(24, 8 + this.sector * 2);
-      const kind: EnemyKind = this.sector >= 3 && Math.random() > 0.5 ? 'weaver' : 'grunt';
+      this.ambushTimer = Math.max(7.5, 20 - this.sector * 1.15);
+      const count = Math.min(44, 10 + this.sector * 3);
+      const kind: EnemyKind =
+        this.sector >= 6 && Math.random() > 0.45
+          ? 'stalker'
+          : this.sector >= 3 && Math.random() > 0.45
+            ? 'weaver'
+            : 'grunt';
       const corners = [
         { x: 90, y: 90 },
         { x: WORLD_W - 90, y: 90 },
@@ -933,8 +971,8 @@ export class RerunEngine {
       ];
       for (let i = 0; i < count; i++) {
         const c = corners[i % 4];
-        const ox = (Math.random() - 0.5) * 140;
-        const oy = (Math.random() - 0.5) * 140;
+        const ox = (Math.random() - 0.5) * 160;
+        const oy = (Math.random() - 0.5) * 160;
         this.enemies.push(createEnemy(kind, c.x + ox, c.y + oy, threat));
       }
       this.pushCallout(this.camX, this.camY - 64, 'PERIMETER SWARM', '#f97316', 13);
@@ -942,9 +980,13 @@ export class RerunEngine {
 
     this.dreadnoughtTimer -= dt;
     if (this.dreadnoughtTimer <= 0) {
-      this.dreadnoughtTimer = Math.max(18, 36 - this.sector * 1.4);
-      const pos = this.pickSafeSpawnPos(360);
-      this.enemies.push(createEnemy('dreadnought', pos.x, pos.y, threat));
+      this.dreadnoughtTimer = Math.max(10, 32 - this.sector * 1.8);
+      const heavyCount = 1 + Math.floor(Math.max(0, this.sector - 5) / 2);
+      for (let h = 0; h < heavyCount; h++) {
+        const pos = this.pickSafeSpawnPos(360);
+        const heavyKind: EnemyKind = this.sector >= 4 && (h % 2 === 1 || Math.random() > 0.45) ? 'juggernaut' : 'dreadnought';
+        this.enemies.push(createEnemy(heavyKind, pos.x, pos.y, threat));
+      }
       if (this.sector >= 2) {
         const gwPos = this.pickSafeSpawnPos(380);
         this.enemies.push(createEnemy('gravityWell', gwPos.x, gwPos.y, threat));
@@ -968,22 +1010,24 @@ export class RerunEngine {
       if (r < 0.85) return 'weaver';
       return 'splitter';
     }
-    if (t < 75) {
-      if (r < 0.16) return 'wanderer';
-      if (r < 0.38) return 'grunt';
-      if (r < 0.56) return 'weaver';
-      if (r < 0.72) return 'splitter';
-      if (r < 0.85) return 'lancer';
-      if (r < 0.94) return 'snakeHead';
+    if (t < 85) {
+      if (r < 0.14) return 'wanderer';
+      if (r < 0.35) return 'grunt';
+      if (r < 0.52) return 'weaver';
+      if (r < 0.68) return 'splitter';
+      if (r < 0.82) return 'lancer';
+      if (r < 0.92) return 'snakeHead';
       return 'gravityWell';
     }
-    if (r < 0.12) return 'wanderer';
-    if (r < 0.30) return 'grunt';
-    if (r < 0.48) return 'weaver';
-    if (r < 0.64) return 'splitter';
-    if (r < 0.78) return 'lancer';
-    if (r < 0.90) return 'snakeHead';
-    return 'gravityWell';
+    // Late game (Sector 4+): Stalkers, Juggernauts, Splitters, Lancers & Gravity Wells dominate
+    if (r < 0.08) return 'grunt';
+    if (r < 0.22) return 'weaver';
+    if (r < 0.38) return 'splitter';
+    if (r < 0.54) return 'lancer';
+    if (r < 0.70) return 'stalker';
+    if (r < 0.82) return 'snakeHead';
+    if (r < 0.92) return 'gravityWell';
+    return this.sector >= 5 ? 'juggernaut' : 'dreadnought';
   }
 
   private spawnSnake(x: number, y: number, threat: number): void {
@@ -1335,12 +1379,12 @@ export class RerunEngine {
           e.vy = dirPy * e.speed;
           e.stateTimer -= dt;
           if (e.stateTimer <= 0) {
-            e.stateTimer = 2.6;
-            const ringCount = 10;
+            e.stateTimer = 2.4;
+            const ringCount = 12;
             for (let i = 0; i < ringCount; i++) {
               const a = e.age + (i / ringCount) * Math.PI * 2;
               this.spawnBullet(e.x, e.y, a, {
-                speed: 270,
+                speed: 295,
                 damage: 1,
                 size: 5.5,
                 pierce: 0,
@@ -1353,6 +1397,69 @@ export class RerunEngine {
                 fromEnemy: true,
               });
             }
+          }
+          break;
+
+        case 'juggernaut':
+          e.vx = dirPx * e.speed;
+          e.vy = dirPy * e.speed;
+          e.angle = Math.atan2(dirPy, dirPx);
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) {
+            e.stateTimer = 1.65;
+            const aim = Math.atan2(dirPy, dirPx);
+            for (const spread of [-0.22, 0, 0.22]) {
+              this.spawnBullet(e.x + Math.cos(aim) * e.radius, e.y + Math.sin(aim) * e.radius, aim + spread, {
+                speed: 370,
+                damage: 1,
+                size: 6.2,
+                pierce: 0,
+                ricochet: 0,
+                homing: false,
+                chainArcs: 0,
+                singularity: false,
+                prismSplit: false,
+                hue: 342,
+                fromEnemy: true,
+              });
+            }
+          }
+          break;
+
+        case 'stalker':
+          e.vx += (dirPx * e.speed - e.vx) * Math.min(1, dt * 6);
+          e.vy += (dirPy * e.speed - e.vy) * Math.min(1, dt * 6);
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) {
+            e.stateTimer = 2.15;
+            // Phase-blink to a flanking position around the target player + fire aimed dart!
+            const flankAngle = Math.atan2(e.y - targetP.y, e.x - targetP.x) + (Math.random() > 0.5 ? 1.6 : -1.6);
+            e.x = Math.max(50, Math.min(WORLD_W - 50, targetP.x + Math.cos(flankAngle) * 260));
+            e.y = Math.max(50, Math.min(WORLD_H - 50, targetP.y + Math.sin(flankAngle) * 260));
+            this.shockwaves.push({
+              x: e.x,
+              y: e.y,
+              radius: 6,
+              maxRadius: 64,
+              life: 0.22,
+              maxLife: 0.22,
+              color: '#e879f9',
+              lineWidth: 2,
+            });
+            const aim = Math.atan2(targetP.y - e.y, targetP.x - e.x);
+            this.spawnBullet(e.x, e.y, aim, {
+              speed: 440,
+              damage: 1,
+              size: 5.5,
+              pierce: 0,
+              ricochet: 0,
+              homing: false,
+              chainArcs: 0,
+              singularity: false,
+              prismSplit: false,
+              hue: 300,
+              fromEnemy: true,
+            });
           }
           break;
       }
@@ -1391,7 +1498,7 @@ export class RerunEngine {
     this.score += pts;
     if (this.score > this.bestScore) this.bestScore = this.score;
 
-    const heavy = e.kind === 'dreadnought' || e.kind === 'gravityWell' || e.kind === 'splitter';
+    const heavy = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell' || e.kind === 'splitter';
     this.sound.playEnemyKill(heavy);
     this.grid.applyExplosiveForce(e.x, e.y, heavy ? 220 : 88, heavy ? 280 : 155);
 
@@ -2085,21 +2192,16 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 8. Enemies
-    for (const e of this.enemies) {
-      if (e.x < viewLeft || e.x > viewRight || e.y < viewTop || e.y > viewBottom) continue;
-      renderEnemy(ctx, e);
-    }
-
-    // 9. Bullets + Additive Bloom + Motion Ribbons
+    // 8. Player Bullets + Additive Bloom (slightly tamed so enemies stay #1 focal point!)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     for (const b of this.bullets) {
-      const color = b.fromEnemy ? '#fb7185' : `hsl(${b.hue}, 100%, ${b.isCrit ? 76 : 62}%)`;
+      if (b.fromEnemy) continue;
+      const color = `hsl(${b.hue}, 100%, ${b.isCrit ? 74 : 58}%)`;
       if (b.trail && b.trail.length > 1) {
-        ctx.strokeStyle = b.fromEnemy ? 'rgba(251, 113, 133, 0.35)' : `hsla(${b.hue}, 100%, 60%, 0.42)`;
-        ctx.lineWidth = b.radius * 0.95;
+        ctx.strokeStyle = `hsla(${b.hue}, 100%, 56%, 0.28)`;
+        ctx.lineWidth = b.radius * 0.8;
         ctx.beginPath();
         for (let i = 0; i < b.trail.length; i++) {
           const pt = b.trail[i];
@@ -2109,24 +2211,40 @@ export class RerunEngine {
         ctx.stroke();
       }
 
-      ctx.strokeStyle = b.fromEnemy ? 'rgba(251, 113, 133, 0.35)' : `hsla(${b.hue}, 100%, 58%, 0.34)`;
-      ctx.lineWidth = b.radius * (b.isCrit ? 3.2 : 2.5);
+      ctx.strokeStyle = `hsla(${b.hue}, 100%, 54%, 0.19)`;
+      ctx.lineWidth = b.radius * (b.isCrit ? 2.4 : 1.9);
       ctx.beginPath();
       ctx.moveTo(b.prevX, b.prevY);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
 
       ctx.strokeStyle = color;
-      ctx.lineWidth = b.radius * (b.isCrit ? 1.35 : 1.05);
+      ctx.lineWidth = b.radius * (b.isCrit ? 1.15 : 0.9);
       ctx.beginPath();
       ctx.moveTo(b.prevX, b.prevY);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
+    }
+    ctx.restore();
 
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.radius * 0.5, 0, Math.PI * 2);
-      ctx.fill();
+    // 9. Additive Neon Particles & Sparks (rendered beneath enemies so enemies are never obscured!)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const pt of this.particles) {
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife) * 0.78;
+      ctx.fillStyle = pt.color;
+      ctx.strokeStyle = pt.color;
+      if (pt.spark) {
+        ctx.lineWidth = pt.size * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.lineTo(pt.x - pt.vx * 0.028, pt.y - pt.vy * 0.028);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
 
@@ -2135,9 +2253,9 @@ export class RerunEngine {
     ctx.globalCompositeOperation = 'lighter';
     for (const arc of this.arcs) {
       const alpha = arc.life / arc.maxLife;
-      ctx.globalAlpha = alpha * 0.4;
+      ctx.globalAlpha = alpha * 0.35;
       ctx.strokeStyle = arc.color;
-      ctx.lineWidth = 7;
+      ctx.lineWidth = 6;
       ctx.beginPath();
       arc.points.forEach((pt, idx) => {
         if (idx === 0) ctx.moveTo(pt.x, pt.y);
@@ -2151,14 +2269,38 @@ export class RerunEngine {
       });
       ctx.stroke();
 
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = alpha * 0.9;
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.stroke();
     }
     ctx.restore();
 
-    // 11. Survivors + Custom Halos + Revive Beacons
+    // 11. HIGH-PROMINENCE ENEMIES (drawn ON TOP of bullets & particles so they always pop!)
+    for (const e of this.enemies) {
+      if (e.x < viewLeft || e.x > viewRight || e.y < viewTop || e.y > viewBottom) continue;
+      renderEnemy(ctx, e);
+    }
+
+    // 12. Enemy Projectiles (blazing crimson/white orbs drawn on top for crisp dodge readability!)
+    ctx.save();
+    for (const b of this.bullets) {
+      if (!b.fromEnemy) continue;
+      ctx.fillStyle = '#ff2e63';
+      ctx.shadowColor = '#ff2e63';
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 13. Survivors + Custom Halos + Revive Beacons
     if (this.phase !== 'title') {
       for (const p of this.players) {
         if (p.downed && this.coopMode) {
@@ -2168,27 +2310,6 @@ export class RerunEngine {
         }
       }
     }
-
-    // 12. Additive Neon Particles & Sparks
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const pt of this.particles) {
-      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-      ctx.fillStyle = pt.color;
-      ctx.strokeStyle = pt.color;
-      if (pt.spark) {
-        ctx.lineWidth = pt.size * 0.85;
-        ctx.beginPath();
-        ctx.moveTo(pt.x, pt.y);
-        ctx.lineTo(pt.x - pt.vx * 0.032, pt.y - pt.vy * 0.032);
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
 
     // 13. Compact, fast-fading floating callouts (never blocks view of enemies)
     for (const t of this.texts) {
@@ -2521,7 +2642,7 @@ export class RerunEngine {
     const p2 = this.players[1];
     const tier = getGunTier(p.gunLevel);
     const multNeeded = 10 + Math.floor(this.multiplier * 1.6);
-    const threatLabels = ['LOW', 'ELEVATED', 'HIGH', 'SEVERE', 'CRITICAL', 'EXTREME', 'APEX', 'IMPOSSIBLE'];
+    const threatLabels = ['LOW', 'ELEVATED', 'HIGH', 'SEVERE', 'CRITICAL', 'EXTREME', 'APEX', 'IMPOSSIBLE', 'NIGHTMARE', 'SINGULARITY', 'OMEGA'];
     const threatLabel = threatLabels[Math.min(threatLabels.length - 1, this.sector - 1)];
 
     this.onHudUpdate({

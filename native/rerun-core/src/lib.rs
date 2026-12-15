@@ -72,10 +72,11 @@ pub fn gun_tier_for_level(level: u32) -> GunTierSpec {
     }
 }
 
-/// Computes endless sector threat multiplier (no upper bound).
+/// Computes endless sector threat multiplier (no upper bound, exponential late-game surge).
 pub fn endless_threat_scale(elapsed_seconds: f32) -> f32 {
     let mins = (elapsed_seconds.max(0.0)) / 60.0;
-    1.0 + mins * 0.55 + (mins * mins) * 0.08
+    let late = (mins - 2.2).max(0.0);
+    1.0 + mins * 0.65 + (mins * mins) * 0.22 + late.powf(2.5) * 0.35
 }
 
 #[cfg(test)]

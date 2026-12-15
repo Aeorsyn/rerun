@@ -1,7 +1,7 @@
 /**
  * True Geometry Wars-style Spring-Mass Warping Grid
- * Layered over a tactical carbon-hex metallic arena floor with parallax depth
- * and dual-pass additive neon bloom on warped segments.
+ * Layered over a deep-universe Matrix floating code field + dark tactical floor,
+ * with glowing lattice intersection nodes and dual-pass additive neon bloom.
  */
 
 interface GridPoint {
@@ -17,11 +17,23 @@ interface GridPoint {
 interface StarMote {
   x: number;
   y: number;
-  depth: number; // 0.15..0.55 parallax factor
+  depth: number;
   size: number;
   alpha: number;
   hueOffset: number;
 }
+
+interface MatrixStream {
+  x: number;
+  y: number;
+  speed: number;
+  depth: number;
+  length: number;
+  fontSize: number;
+  seed: number;
+}
+
+const MATRIX_GLYPHS = '0123456789ABCDEFアイウエオカキクケコサシスセソタチツテトナニヌネノΣΔΩλΨ01';
 
 export class SpringGrid {
   readonly width: number;
@@ -32,8 +44,8 @@ export class SpringGrid {
   readonly cellH: number;
   private points: GridPoint[];
   private stars: StarMote[];
-  private floorPattern: CanvasPattern | null = null;
-  private patternInitialized = false;
+  private streams: MatrixStream[];
+  private elapsed = 0;
 
   constructor(width: number, height: number, cols = 48, rows = 30) {
     this.width = width;
@@ -61,46 +73,33 @@ export class SpringGrid {
       }
     }
 
-    // Parallax atmospheric depth motes below the grid
+    // Parallax deep-space motes
     this.stars = [];
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 150; i++) {
       this.stars.push({
         x: Math.random() * width,
         y: Math.random() * height,
-        depth: 0.18 + Math.random() * 0.42,
-        size: 1 + Math.random() * 2.1,
-        alpha: 0.14 + Math.random() * 0.32,
-        hueOffset: (Math.random() - 0.5) * 60,
+        depth: 0.16 + Math.random() * 0.44,
+        size: 1 + Math.random() * 2.0,
+        alpha: 0.14 + Math.random() * 0.3,
+        hueOffset: (Math.random() - 0.5) * 50,
       });
     }
-  }
 
-  private ensureFloorPattern(ctx: CanvasRenderingContext2D): void {
-    if (this.patternInitialized) return;
-    this.patternInitialized = true;
-    const tile = document.createElement('canvas');
-    tile.width = 96;
-    tile.height = 96;
-    const tctx = tile.getContext('2d');
-    if (!tctx) return;
-
-    tctx.fillStyle = '#060a11';
-    tctx.fillRect(0, 0, 96, 96);
-
-    // Subtle tactical carbon-plate micro-bevels
-    tctx.strokeStyle = 'rgba(148, 179, 214, 0.045)';
-    tctx.lineWidth = 1;
-    tctx.strokeRect(0.5, 0.5, 47, 47);
-    tctx.strokeRect(48.5, 48.5, 47, 47);
-
-    // Corner rivets
-    tctx.fillStyle = 'rgba(148, 179, 214, 0.07)';
-    tctx.fillRect(4, 4, 2, 2);
-    tctx.fillRect(42, 42, 2, 2);
-    tctx.fillRect(52, 52, 2, 2);
-    tctx.fillRect(90, 90, 2, 2);
-
-    this.floorPattern = ctx.createPattern(tile, 'repeat');
+    // Matrix-style floating code streams in the universe behind the grid
+    this.streams = [];
+    const streamCount = 68;
+    for (let i = 0; i < streamCount; i++) {
+      this.streams.push({
+        x: (i / streamCount) * width + (Math.random() - 0.5) * 32,
+        y: Math.random() * height,
+        speed: 32 + Math.random() * 68,
+        depth: 0.22 + Math.random() * 0.38,
+        length: 6 + Math.floor(Math.random() * 10),
+        fontSize: 11 + Math.floor(Math.random() * 5),
+        seed: Math.floor(Math.random() * 9999),
+      });
+    }
   }
 
   reset(): void {
@@ -190,6 +189,16 @@ export class SpringGrid {
   }
 
   update(dt: number): void {
+    this.elapsed += dt;
+
+    // Advance deep-universe Matrix code columns
+    for (const s of this.streams) {
+      s.y += s.speed * dt;
+      if (s.y - s.length * (s.fontSize + 4) > this.height + 120) {
+        s.y = -40 - Math.random() * 160;
+      }
+    }
+
     const stiffnessAnchor = 26;
     const stiffnessNeighbor = 19;
     const damping = Math.pow(0.055, dt);
@@ -241,36 +250,64 @@ export class SpringGrid {
     camX: number,
     camY: number
   ): void {
-    this.ensureFloorPattern(ctx);
-
-    // 1. Tactical dark carbon-plate floor
-    ctx.fillStyle = this.floorPattern ?? '#060a11';
-    ctx.fillRect(0, 0, this.width, this.height);
-
-    // Subtle radial arena ambient glow centered in arena
     const midX = this.width * 0.5;
     const midY = this.height * 0.5;
-    const amb = ctx.createRadialGradient(midX, midY, 120, midX, midY, this.width * 0.6);
-    amb.addColorStop(0, `hsla(${sectorHue}, 80%, 35%, 0.08)`);
-    amb.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
+
+    // 1. Deep void space base
+    ctx.fillStyle = '#04070d';
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // Subtle deep-universe nebular glow
+    const amb = ctx.createRadialGradient(midX, midY, 140, midX, midY, this.width * 0.62);
+    amb.addColorStop(0, `hsla(${sectorHue}, 75%, 24%, 0.14)`);
+    amb.addColorStop(0.55, 'rgba(6, 18, 22, 0.10)');
+    amb.addColorStop(1, 'rgba(2, 4, 9, 0.45)');
     ctx.fillStyle = amb;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // 2. Parallax depth motes beneath the spring grid
+    // 2. Parallax deep-space stars
     ctx.save();
     for (const s of this.stars) {
-      const sx = s.x + (camX - midX) * s.depth * 0.35;
-      const sy = s.y + (camY - midY) * s.depth * 0.35;
+      const sx = s.x + (camX - midX) * s.depth * 0.38;
+      const sy = s.y + (camY - midY) * s.depth * 0.38;
       if (sx < viewLeft || sx > viewRight || sy < viewTop || sy > viewBottom) continue;
-      ctx.fillStyle = `hsla(${(sectorHue + s.hueOffset + 360) % 360}, 90%, 72%, ${s.alpha})`;
+      ctx.fillStyle = `hsla(${(sectorHue + s.hueOffset + 360) % 360}, 85%, 72%, ${s.alpha})`;
       ctx.fillRect(sx, sy, s.size, s.size);
     }
     ctx.restore();
 
-    // 3. Tactical floor markings (range rings, center crosshair, corner chevrons)
+    // 3. Matrix-style floating code streams in the universe behind the grid
     ctx.save();
-    ctx.strokeStyle = `hsla(${sectorHue}, 60%, 62%, 0.1)`;
-    ctx.lineWidth = 2;
+    ctx.textAlign = 'center';
+    const matrixHue = (146 + (sectorHue - 198) * 0.25 + 360) % 360;
+    const tick = Math.floor(this.elapsed * 5);
+    for (const s of this.streams) {
+      const sx = s.x + (camX - midX) * s.depth * 0.42;
+      const syHead = s.y + (camY - midY) * s.depth * 0.24;
+      const step = s.fontSize + 4;
+      if (sx < viewLeft - 40 || sx > viewRight + 40) continue;
+      if (syHead < viewTop - 40 || syHead - s.length * step > viewBottom + 40) continue;
+
+      ctx.font = `700 ${s.fontSize}px "JetBrains Mono", monospace`;
+      for (let i = 0; i < s.length; i++) {
+        const gy = syHead - i * step;
+        if (gy < viewTop - 20 || gy > viewBottom + 20) continue;
+        const fade = 1 - i / s.length;
+        const ch = MATRIX_GLYPHS[(s.seed + i * 7 + (i === 0 ? tick : Math.floor(tick / 3))) % MATRIX_GLYPHS.length];
+        if (i === 0) {
+          ctx.fillStyle = `hsla(${matrixHue}, 100%, 82%, 0.42)`;
+        } else {
+          ctx.fillStyle = `hsla(${matrixHue}, 92%, 52%, ${(fade * 0.24).toFixed(3)})`;
+        }
+        ctx.fillText(ch, sx, gy);
+      }
+    }
+    ctx.restore();
+
+    // 4. Tactical floor range rings & center crosshair
+    ctx.save();
+    ctx.strokeStyle = `hsla(${sectorHue}, 65%, 60%, 0.11)`;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(midX, midY, 220, 0, Math.PI * 2);
     ctx.stroke();
@@ -287,15 +324,15 @@ export class SpringGrid {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 4. Visible slice of the warping spring grid
+    // 5. Visible slice of the enhanced Matrix warping spring grid
     const minC = Math.max(0, Math.floor(viewLeft / this.cellW) - 1);
     const maxC = Math.min(this.cols, Math.ceil(viewRight / this.cellW) + 1);
     const minR = Math.max(0, Math.floor(viewTop / this.cellH) - 1);
     const maxR = Math.min(this.rows, Math.ceil(viewBottom / this.cellH) + 1);
 
-    // Base grid lines
+    // Base fine matrix lines
     ctx.lineWidth = 1;
-    ctx.strokeStyle = `hsla(${sectorHue}, 75%, 54%, 0.17)`;
+    ctx.strokeStyle = `hsla(${sectorHue}, 82%, 52%, 0.19)`;
     ctx.beginPath();
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c < maxC; c++) {
@@ -315,9 +352,9 @@ export class SpringGrid {
     }
     ctx.stroke();
 
-    // Major tactical grid lines (every 4 cells)
-    ctx.lineWidth = 1.45;
-    ctx.strokeStyle = `hsla(${sectorHue}, 90%, 62%, 0.30)`;
+    // Major matrix sector lines (every 4 cells)
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `hsla(${sectorHue}, 92%, 62%, 0.34)`;
     ctx.beginPath();
     for (let r = minR; r <= maxR; r++) {
       if (r % 4 !== 0) continue;
@@ -339,20 +376,34 @@ export class SpringGrid {
     }
     ctx.stroke();
 
-    // 5. Dual-pass ADDITIVE neon bloom on warped segments!
+    // Glowing intersection nodes on major matrix vertices
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+    for (let r = minR; r <= maxR; r++) {
+      if (r % 4 !== 0) continue;
+      for (let c = minC; c <= maxC; c++) {
+        if (c % 4 !== 0) continue;
+        const p = this.points[this.idx(c, r)];
+        const disp = Math.abs(p.x - p.baseX) + Math.abs(p.y - p.baseY);
+        const rad = 2.0 + Math.min(2.8, disp * 0.08);
+        ctx.fillStyle = disp > 6 ? `hsla(${(sectorHue + 40) % 360}, 100%, 82%, 0.85)` : `hsla(${sectorHue}, 95%, 68%, 0.42)`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Dual-pass additive bloom on warped spring lines
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
         const p = this.points[this.idx(c, r)];
         const disp = Math.abs(p.x - p.baseX) + Math.abs(p.y - p.baseY);
         if (disp < 4.5) continue;
-        const alpha = Math.min(0.9, (disp - 4.5) / 26);
-        const hue = (sectorHue + disp * 2.5) % 360;
+        const alpha = Math.min(0.92, (disp - 4.5) / 24);
+        const hue = (sectorHue + disp * 2.6) % 360;
 
-        // Soft outer bloom halo
-        ctx.lineWidth = 5;
-        ctx.strokeStyle = `hsla(${hue}, 100%, 58%, ${(alpha * 0.22).toFixed(2)})`;
+        ctx.lineWidth = 5.5;
+        ctx.strokeStyle = `hsla(${hue}, 100%, 58%, ${(alpha * 0.24).toFixed(2)})`;
         ctx.beginPath();
         if (c < maxC) {
           const right = this.points[this.idx(c + 1, r)];
@@ -366,21 +417,17 @@ export class SpringGrid {
         }
         ctx.stroke();
 
-        // Crisp hot neon core
-        ctx.lineWidth = 1.8;
-        ctx.strokeStyle = `hsla(${hue}, 100%, 76%, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 1.9;
+        ctx.strokeStyle = `hsla(${hue}, 100%, 78%, ${alpha.toFixed(2)})`;
         ctx.stroke();
       }
     }
-    ctx.restore();
 
-    // 6. Glowing neon perimeter barrier (dual-pass additive border)
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = `hsla(${sectorHue}, 100%, 58%, 0.35)`;
+    // 6. Glowing matrix perimeter barrier
+    ctx.strokeStyle = `hsla(${sectorHue}, 100%, 58%, 0.36)`;
     ctx.lineWidth = 12;
     ctx.strokeRect(4, 4, this.width - 8, this.height - 8);
-    ctx.strokeStyle = `hsla(${sectorHue}, 100%, 72%, 0.95)`;
+    ctx.strokeStyle = `hsla(${sectorHue}, 100%, 74%, 0.95)`;
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, this.width - 8, this.height - 8);
     ctx.restore();
