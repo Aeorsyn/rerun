@@ -303,6 +303,21 @@ export class RerunEngine {
     }
   }
 
+  pauseIfPlaying(): void {
+    if (this.phase === 'playing') {
+      this.phase = 'paused';
+      this.emitHud();
+    }
+  }
+
+  returnToTitle(): void {
+    this.phase = 'title';
+    this.pendingPerks = null;
+    this.levelUpBanner = null;
+    this.shakeTrauma = 0;
+    this.emitHud();
+  }
+
   choosePerk(index: number): void {
     if (!this.pendingPerks || index < 0 || index >= this.pendingPerks.length) return;
     const perk = this.pendingPerks[index];
@@ -2922,7 +2937,7 @@ export class RerunEngine {
       this.camY = this.worldH * 0.5;
     }
 
-    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 1.9);
+    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 3.0);
   }
 
   private findNearestEnemy(x: number, y: number, maxRange: number): Enemy | null {
@@ -2968,7 +2983,7 @@ export class RerunEngine {
     ctx.fillStyle = '#04060b';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-    const shakeAmt = this.shakeTrauma * this.shakeTrauma * 21;
+    const shakeAmt = this.shakeTrauma * this.shakeTrauma * 6.0;
     const shakeX = (Math.random() - 0.5) * 2 * shakeAmt;
     const shakeY = (Math.random() - 0.5) * 2 * shakeAmt;
 

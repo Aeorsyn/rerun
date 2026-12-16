@@ -426,23 +426,68 @@ bindHudButton('btn-launch-squad', () => {
   engine.startNewRun(true);
 });
 
-bindHudButton('btn-deploy-solo', () => engine.startNewRun(false));
-bindHudButton('btn-deploy-coop', () => {
+function closeAllModals(): void {
+  overlayArmory.classList.add('hidden');
+  overlayBoard.classList.add('hidden');
+  overlayVisuals.classList.add('hidden');
   overlayMultiplayer.classList.add('hidden');
-  engine.startNewRun(true);
-});
-bindHudButton('btn-open-armory', () => {
+}
+
+function openArmoryModal(): void {
+  engine.pauseIfPlaying();
+  closeAllModals();
   renderArmory();
   overlayArmory.classList.remove('hidden');
+}
+
+bindHudButton('btn-deploy-solo', () => {
+  closeAllModals();
+  engine.startNewRun(false);
 });
+bindHudButton('btn-deploy-coop', () => {
+  closeAllModals();
+  engine.startNewRun(true);
+});
+bindHudButton('btn-open-armory', openArmoryModal);
+bindHudButton('btn-pause-armory', openArmoryModal);
+bindHudButton('btn-go-armory', openArmoryModal);
 bindHudButton('btn-close-armory', () => overlayArmory.classList.add('hidden'));
-bindHudButton('btn-open-board', () => void openLeaderboard());
-bindHudButton('btn-go-board', () => void openLeaderboard());
+bindHudButton('btn-open-board', () => {
+  engine.pauseIfPlaying();
+  closeAllModals();
+  void openLeaderboard();
+});
+bindHudButton('btn-pause-board', () => {
+  engine.pauseIfPlaying();
+  closeAllModals();
+  void openLeaderboard();
+});
+bindHudButton('btn-go-board', () => {
+  closeAllModals();
+  void openLeaderboard();
+});
 bindHudButton('btn-close-board', () => overlayBoard.classList.add('hidden'));
 
-bindHudButton('btn-resume', () => engine.togglePause());
-bindHudButton('btn-restart-pause', () => engine.startNewRun(engine.isCoopMode()));
-bindHudButton('btn-rerun', () => engine.startNewRun(engine.isCoopMode()));
+bindHudButton('btn-resume', () => {
+  closeAllModals();
+  engine.togglePause();
+});
+bindHudButton('btn-restart-pause', () => {
+  closeAllModals();
+  engine.startNewRun(engine.isCoopMode());
+});
+bindHudButton('btn-pause-menu', () => {
+  closeAllModals();
+  engine.returnToTitle();
+});
+bindHudButton('btn-go-menu', () => {
+  closeAllModals();
+  engine.returnToTitle();
+});
+bindHudButton('btn-rerun', () => {
+  closeAllModals();
+  engine.startNewRun(engine.isCoopMode());
+});
 bindHudButton('btn-autoaim', () => engine.input.toggleAutoAim());
 bindHudButton('btn-autofire', () => engine.input.toggleAutoFire());
 bindHudButton('btn-bgm', () => {
@@ -549,6 +594,18 @@ perkOptions.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   const activeTag = document.activeElement?.tagName;
   if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+  if (e.code === 'Escape') {
+    const anyModalOpen =
+      !overlayArmory.classList.contains('hidden') ||
+      !overlayBoard.classList.contains('hidden') ||
+      !overlayVisuals.classList.contains('hidden') ||
+      !overlayMultiplayer.classList.contains('hidden');
+    if (anyModalOpen) {
+      closeAllModals();
+      e.stopImmediatePropagation();
+      return;
+    }
+  }
   if (e.code === 'KeyM') {
     engine.sound.unlock();
     engine.sound.toggleMute();

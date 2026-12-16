@@ -587,6 +587,11 @@ body {
   overflow-y: auto;
 }
 
+.overlay-modal {
+  z-index: 45;
+  background: radial-gradient(circle at center, rgba(4, 7, 13, 0.72), rgba(4, 7, 13, 0.94));
+}
+
 .panel {
   background: var(--surface-strong);
   border: 1px solid var(--line-subtle);
