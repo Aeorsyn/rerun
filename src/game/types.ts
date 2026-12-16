@@ -281,6 +281,7 @@ export interface HudSnapshot {
   autoFire: boolean;
   autoAim: boolean;
   muted: boolean;
+  musicEnabled: boolean;
   controllerKind: 'none' | 'ps5' | 'xbox' | 'generic';
   pendingPerks: PerkDef[] | null;
   perkTimeRatio: number;

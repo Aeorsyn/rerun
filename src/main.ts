@@ -69,6 +69,7 @@ const touchActions = document.getElementById('touch-actions')!;
 
 const btnAutoAim = document.getElementById('btn-autoaim')!;
 const btnAutoFire = document.getElementById('btn-autofire')!;
+const btnBgm = document.getElementById('btn-bgm')!;
 const btnMute = document.getElementById('btn-mute')!;
 const hudController = document.getElementById('hud-controller')!;
 const titleController = document.getElementById('title-controller')!;
@@ -135,6 +136,8 @@ const engine = new RerunEngine(canvas, (hud) => {
   btnAutoAim.classList.toggle('active', hud.autoAim);
   btnAutoFire.textContent = hud.autoFire ? 'AUTO: ON' : 'AUTO: OFF';
   btnAutoFire.classList.toggle('active', hud.autoFire);
+  btnBgm.textContent = hud.musicEnabled && !hud.muted ? 'BGM: ON' : 'BGM: OFF';
+  btnBgm.classList.toggle('active', hud.musicEnabled && !hud.muted);
   btnMute.textContent = hud.muted ? 'SFX: OFF' : 'SFX: ON';
   btnMute.classList.toggle('active', !hud.muted);
 
@@ -436,6 +439,10 @@ bindHudButton('btn-restart-pause', () => engine.startNewRun(engine.isCoopMode())
 bindHudButton('btn-rerun', () => engine.startNewRun(engine.isCoopMode()));
 bindHudButton('btn-autoaim', () => engine.input.toggleAutoAim());
 bindHudButton('btn-autofire', () => engine.input.toggleAutoFire());
+bindHudButton('btn-bgm', () => {
+  engine.sound.unlock();
+  engine.sound.toggleMusic();
+});
 bindHudButton('btn-mute', () => {
   engine.sound.unlock();
   engine.sound.toggleMute();
@@ -481,9 +488,14 @@ perkOptions.addEventListener('click', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyM' && document.activeElement !== inputCallsign) {
+  const activeTag = document.activeElement?.tagName;
+  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+  if (e.code === 'KeyM') {
     engine.sound.unlock();
     engine.sound.toggleMute();
+  } else if (e.code === 'KeyB') {
+    engine.sound.unlock();
+    engine.sound.toggleMusic();
   }
 });
 

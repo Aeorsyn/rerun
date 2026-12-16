@@ -1,3 +1,4 @@
+import type { BeatState } from './audio';
 import { DEFAULT_VISUAL_SETTINGS, MATRIX_COLOR_PRESETS, type VisualSettings } from './settings';
 
 /**
@@ -411,27 +412,31 @@ export class SpringGrid {
     viewBottom: number,
     sectorHue: number,
     camX: number,
-    camY: number
+    camY: number,
+    beat?: BeatState
   ): void {
     const midX = this.width * 0.5;
     const midY = this.height * 0.5;
     const spaceInt = this.settings.spaceIntensity;
+    const kick = beat?.kickPulse ?? 0;
+    const snare = beat?.snarePulse ?? 0;
+    const bass = beat?.bassEnergy ?? 0;
 
     // 1. Deep-space void base
     ctx.fillStyle = '#03050a';
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // 2. JWST-inspired cosmic nebula clouds & distant galaxies (pre-baked, 0 FPS cost!)
+    // 2. JWST-inspired cosmic nebula clouds & distant galaxies (breathes subtly with bass!)
     if (this.nebulaCanvas && spaceInt > 0.02) {
       ctx.save();
-      ctx.globalAlpha = Math.min(1, spaceInt * 0.85);
+      ctx.globalAlpha = Math.min(1, spaceInt * (0.78 + bass * 0.24));
       const px = (camX - midX) * 0.14;
       const py = (camY - midY) * 0.14;
       ctx.drawImage(this.nebulaCanvas, px, py, this.width, this.height);
       ctx.restore();
     }
 
-    // 3. Multi-layer parallax JWST deep-field starfield with 6-point hexagonal diffraction spikes
+    // 3. Multi-layer parallax JWST deep-field starfield with beat-flaring 6-point diffraction spikes
     if (spaceInt > 0.02) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -440,19 +445,19 @@ export class SpringGrid {
         const sy = s.y + (camY - midY) * s.depth * 0.42;
         if (sx < viewLeft - 24 || sx > viewRight + 24 || sy < viewTop - 24 || sy > viewBottom + 24) continue;
         const twinkle = 0.72 + 0.28 * Math.sin(this.elapsed * s.twinkleSpeed + s.twinklePhase);
-        const alpha = Math.min(1, s.alpha * twinkle * spaceInt);
+        const alpha = Math.min(1, s.alpha * twinkle * spaceInt * (1 + kick * 0.25));
         ctx.globalAlpha = alpha;
         ctx.fillStyle = s.color;
         ctx.beginPath();
-        ctx.arc(sx, sy, s.size * 0.55, 0, Math.PI * 2);
+        ctx.arc(sx, sy, s.size * (0.55 + kick * 0.14), 0, Math.PI * 2);
         ctx.fill();
 
-        // Signature JWST 6-point diffraction spikes on bright stars
+        // Signature JWST 6-point diffraction spikes flare on every kick drum!
         if (s.diffraction) {
-          const spikeLen = s.size * 4.2 * twinkle;
+          const spikeLen = s.size * (4.0 + kick * 2.8) * twinkle;
           ctx.strokeStyle = s.color;
-          ctx.lineWidth = 0.9;
-          ctx.globalAlpha = alpha * 0.6;
+          ctx.lineWidth = 0.9 + kick * 0.5;
+          ctx.globalAlpha = Math.min(1, alpha * (0.58 + kick * 0.35));
           ctx.beginPath();
           for (let k = 0; k < 3; k++) {
             const a = (k / 3) * Math.PI + Math.PI / 6;
@@ -486,7 +491,7 @@ export class SpringGrid {
       ctx.restore();
     }
 
-    // 4. Customizable Matrix-style floating code streams in the universe behind the grid
+    // 4. Customizable Matrix-style floating code streams (flares brighter on snare/kick!)
     if (this.streams.length > 0) {
       ctx.save();
       ctx.textAlign = 'center';
@@ -513,9 +518,9 @@ export class SpringGrid {
           if (pulseHit > 0.15) {
             ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, ${Math.round(78 + pulseHit * 20)}%, ${(0.35 + pulseHit * 0.55).toFixed(3)})`;
           } else if (i === 0) {
-            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, 84%, 0.46)`;
+            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, ${Math.round(82 + snare * 16)}%, ${(0.44 + kick * 0.24).toFixed(3)})`;
           } else {
-            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, 54%, ${(fade * 0.26).toFixed(3)})`;
+            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, 54%, ${(fade * (0.24 + bass * 0.12)).toFixed(3)})`;
           }
           ctx.fillText(ch, sx, gy);
         }
@@ -523,17 +528,39 @@ export class SpringGrid {
       ctx.restore();
     }
 
-    // 5. Tactical floor range rings & center crosshair
+    // 5. Beat-Synced Tactical Range Rings + 16-Band Spectrum Visualizer Bars (PSP Lumines/Rez vibe!)
     ctx.save();
-    ctx.strokeStyle = `hsla(${sectorHue}, 65%, 60%, 0.11)`;
-    ctx.lineWidth = 1.8;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `hsla(${sectorHue}, 85%, 64%, ${(0.12 + kick * 0.22).toFixed(2)})`;
+    ctx.lineWidth = 1.8 + kick * 2.2;
     ctx.beginPath();
-    ctx.arc(midX, midY, 220, 0, Math.PI * 2);
+    ctx.arc(midX, midY, 220 + kick * 24, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(midX, midY, 500, 0, Math.PI * 2);
+    ctx.arc(midX, midY, 500 + bass * 28, 0, Math.PI * 2);
     ctx.stroke();
+
+    // 16-band radial beat-synced spectrum equalizer around the center ring!
+    if (beat) {
+      const bars = 16;
+      for (let i = 0; i < bars; i++) {
+        const val = beat.spectrum[i];
+        if (val < 0.04) continue;
+        const a = (i / bars) * Math.PI * 2 + this.elapsed * 0.15;
+        const rInner = 228 + kick * 12;
+        const rOuter = rInner + val * 110;
+        ctx.strokeStyle = `hsla(${(sectorHue + i * 10) % 360}, 100%, 66%, ${(0.18 + val * 0.35).toFixed(2)})`;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(midX + Math.cos(a) * rInner, midY + Math.sin(a) * rInner);
+        ctx.lineTo(midX + Math.cos(a) * rOuter, midY + Math.sin(a) * rOuter);
+        ctx.stroke();
+      }
+    }
+
     ctx.setLineDash([12, 18]);
+    ctx.strokeStyle = `hsla(${sectorHue}, 65%, 60%, 0.11)`;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(midX, 44);
     ctx.lineTo(midX, this.height - 44);
@@ -543,14 +570,14 @@ export class SpringGrid {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 6. Visible slice of the enhanced Matrix warping spring grid
+    // 6. Visible slice of the beat-pulsing Matrix warping spring grid
     const minC = Math.max(0, Math.floor(viewLeft / this.cellW) - 1);
     const maxC = Math.min(this.cols, Math.ceil(viewRight / this.cellW) + 1);
     const minR = Math.max(0, Math.floor(viewTop / this.cellH) - 1);
     const maxR = Math.min(this.rows, Math.ceil(viewBottom / this.cellH) + 1);
 
     ctx.lineWidth = 1;
-    ctx.strokeStyle = `hsla(${sectorHue}, 82%, 52%, 0.19)`;
+    ctx.strokeStyle = `hsla(${sectorHue}, 82%, 52%, ${(0.18 + bass * 0.08).toFixed(2)})`;
     ctx.beginPath();
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c < maxC; c++) {
@@ -570,8 +597,8 @@ export class SpringGrid {
     }
     ctx.stroke();
 
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = `hsla(${sectorHue}, 92%, 62%, 0.34)`;
+    ctx.lineWidth = 1.5 + kick * 0.7;
+    ctx.strokeStyle = `hsla(${sectorHue}, 95%, ${Math.round(62 + kick * 14)}%, ${(0.32 + kick * 0.22).toFixed(2)})`;
     ctx.beginPath();
     for (let r = minR; r <= maxR; r++) {
       if (r % 4 !== 0) continue;
@@ -602,8 +629,11 @@ export class SpringGrid {
         if (c % 4 !== 0) continue;
         const p = this.points[this.idx(c, r)];
         const disp = Math.abs(p.x - p.baseX) + Math.abs(p.y - p.baseY);
-        const rad = 2.0 + Math.min(2.8, disp * 0.08);
-        ctx.fillStyle = disp > 6 ? `hsla(${(sectorHue + 40) % 360}, 100%, 82%, 0.85)` : `hsla(${sectorHue}, 95%, 68%, 0.42)`;
+        const rad = 2.0 + kick * 1.6 + Math.min(2.8, disp * 0.08);
+        ctx.fillStyle =
+          disp > 6 || kick > 0.55
+            ? `hsla(${(sectorHue + 40) % 360}, 100%, 84%, ${(0.55 + kick * 0.35).toFixed(2)})`
+            : `hsla(${sectorHue}, 95%, 68%, 0.42)`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
         ctx.fill();
@@ -640,23 +670,22 @@ export class SpringGrid {
     }
 
     // 7. Glowing matrix perimeter barrier + racing plasma current pulses + corner beacons
-    ctx.strokeStyle = `hsla(${sectorHue}, 100%, 58%, 0.36)`;
-    ctx.lineWidth = 12;
+    ctx.strokeStyle = `hsla(${sectorHue}, 100%, 58%, ${(0.34 + kick * 0.28).toFixed(2)})`;
+    ctx.lineWidth = 12 + kick * 5;
     ctx.strokeRect(4, 4, this.width - 8, this.height - 8);
-    ctx.strokeStyle = `hsla(${sectorHue}, 100%, 74%, 0.95)`;
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = `hsla(${sectorHue}, 100%, ${Math.round(74 + kick * 20)}%, 0.96)`;
+    ctx.lineWidth = 3 + kick * 1.2;
     ctx.strokeRect(4, 4, this.width - 8, this.height - 8);
 
-    // Racing plasma energy pulses along all 4 perimeter walls
     const pulseT = (this.elapsed * 0.24) % 1;
-    const pulseLen = 220;
+    const pulseLen = 220 + kick * 80;
     const drawEdgePulse = (x1: number, y1: number, x2: number, y2: number) => {
       const g = ctx.createLinearGradient(x1, y1, x2, y2);
       g.addColorStop(0, 'rgba(0,0,0,0)');
       g.addColorStop(0.5, '#ffffff');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.strokeStyle = g;
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.5 + kick * 2;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -671,8 +700,7 @@ export class SpringGrid {
     const pyRight = pulseT * this.height;
     drawEdgePulse(this.width - 4, pyRight - pulseLen, this.width - 4, pyRight + pulseLen);
 
-    // 4 pulsing tactical corner beacon emitters
-    const beaconR = 14 + Math.sin(this.elapsed * 5) * 4;
+    const beaconR = 14 + kick * 10 + Math.sin(this.elapsed * 5) * 3;
     const corners = [
       [14, 14],
       [this.width - 14, 14],
@@ -681,14 +709,14 @@ export class SpringGrid {
     ];
     for (const [cx, cy] of corners) {
       if (cx < viewLeft - 40 || cx > viewRight + 40 || cy < viewTop - 40 || cy > viewBottom + 40) continue;
-      ctx.strokeStyle = `hsla(${sectorHue}, 100%, 75%, 0.72)`;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = `hsla(${sectorHue}, 100%, 75%, ${(0.65 + kick * 0.35).toFixed(2)})`;
+      ctx.lineWidth = 2 + kick;
       ctx.beginPath();
       ctx.arc(cx, cy, beaconR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 3.2 + kick * 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();

@@ -1,4 +1,4 @@
-import { SoundEngine } from './audio';
+import { SoundEngine, type BeatState } from './audio';
 import { loadLoadout, recordRunStats, saveLoadout, type LoadoutSelection } from './cosmetics';
 import { createEnemy, endlessThreatScale, renderEnemy, resetEnemyIds } from './enemies';
 import { SpringGrid } from './grid';
@@ -118,6 +118,16 @@ export class RerunEngine {
   private damageFlash = 0;
   private empFlash = 0;
   private speedLinesAlpha = 0;
+  private lastBeat: BeatState = {
+    kickPulse: 0,
+    snarePulse: 0,
+    bassEnergy: 0,
+    bpm: 126,
+    step: 0,
+    justHitKick: false,
+    justHitBar: false,
+    spectrum: new Float32Array(16),
+  };
   private lastAimScreenX = window.innerWidth * 0.5;
   private lastAimScreenY = window.innerHeight * 0.5;
   private lastUsingStickAim = false;
@@ -608,6 +618,18 @@ export class RerunEngine {
     this.camZoom = Math.max(0.72, Math.min(1.12, this.camZoom + this.camZoomVel * rawDt));
 
     const dt = rawDt * this.timeScale;
+
+    // Advance procedural beat sequencer (Everyday Shooter / Lumines / Rez style!)
+    this.lastBeat = this.sound.updateMusic(
+      rawDt,
+      this.phase === 'playing',
+      this.sector,
+      this.players[0]?.gunLevel ?? 1
+    );
+    if (this.phase === 'playing' && this.lastBeat.justHitBar) {
+      this.grid.applyExplosiveForce(this.camX, this.camY, 46, 440);
+      this.camZoomVel -= 0.035;
+    }
 
     if (inp.confirmPressed && this.phase === 'gameover') {
       this.startNewRun(this.coopMode);
@@ -1649,6 +1671,21 @@ export class RerunEngine {
       const dirPx = toPx / distToP;
       const dirPy = toPy / distToP;
 
+      // Rhythmic beat-surge: swarm enemies visibly lunge/pulse on every kick drum!
+      if (
+        this.lastBeat.justHitKick &&
+        (e.kind === 'grunt' ||
+          e.kind === 'weaver' ||
+          e.kind === 'splitter' ||
+          e.kind === 'miniSplitter' ||
+          e.kind === 'stalker' ||
+          e.kind === 'wanderer')
+      ) {
+        const surge = e.kind === 'stalker' ? 95 : 74;
+        e.vx += dirPx * surge;
+        e.vy += dirPy * surge;
+      }
+
       switch (e.kind) {
         case 'wanderer':
           e.stateTimer -= dt;
@@ -2480,9 +2517,9 @@ export class RerunEngine {
     const viewRight = this.camX + this.viewW * 0.5 * invZoom + 100;
     const viewBottom = this.camY + this.viewH * 0.5 * invZoom + 100;
 
-    // 1. Tactical Carbon-Plate Floor + Parallax Depth + Additive Warping Grid
+    // 1. Tactical Carbon-Plate Floor + Parallax Depth + Beat-Synced Additive Warping Grid
     const sectorHue = (198 + (this.sector - 1) * 22) % 360;
-    this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY);
+    this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY, this.lastBeat);
 
     // 2. Dynamic Muzzle Flash + Survivor Ambient Light Pools (Additive)
     if (this.phase !== 'title') {
@@ -2727,7 +2764,7 @@ export class RerunEngine {
     // 11. HIGH-PROMINENCE ENEMIES (drawn ON TOP of bullets & particles so they always pop!)
     for (const e of this.enemies) {
       if (e.x < viewLeft || e.x > viewRight || e.y < viewTop || e.y > viewBottom) continue;
-      renderEnemy(ctx, e);
+      renderEnemy(ctx, e, this.lastBeat.kickPulse);
     }
 
     // 12. Enemy Projectiles (blazing crimson/white orbs drawn on top for crisp dodge readability!)
@@ -2926,6 +2963,33 @@ export class RerunEngine {
     if (this.empFlash > 0.01) {
       ctx.fillStyle = `rgba(56, 189, 248, ${(this.empFlash * 0.22).toFixed(2)})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+
+    // 17b. Subtle PSP-style Screen-Edge Beat Spectrum Equalizer (ultra-low profile, never blocks enemies)
+    if (this.phase === 'playing' && this.sound.musicEnabled && !this.sound.muted) {
+      const spec = this.lastBeat.spectrum;
+      const bands = spec.length;
+      const totalW = Math.min(this.viewW * 0.68, 640);
+      const halfW = totalW * 0.5;
+      const barStep = halfW / bands;
+      const barW = Math.max(2, barStep * 0.56);
+      const cx = this.viewW * 0.5;
+      const baseY = this.viewH - 2;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < bands; i++) {
+        const energy = Math.min(1, spec[i]);
+        if (energy < 0.03) continue;
+        const h = 3 + energy * 22;
+        const hue = (sectorHue + i * 8) % 360;
+        const alpha = (0.14 + energy * 0.34).toFixed(2);
+        ctx.fillStyle = `hsla(${hue}, 100%, 66%, ${alpha})`;
+        // Mirrored right & left from center
+        const offset = (i + 0.5) * barStep;
+        ctx.fillRect(cx + offset - barW * 0.5, baseY - h, barW, h);
+        ctx.fillRect(cx - offset - barW * 0.5, baseY - h, barW, h);
+      }
+      ctx.restore();
     }
 
     if (this.phase === 'playing') {
@@ -3584,6 +3648,7 @@ export class RerunEngine {
       autoFire: this.input.autoFire,
       autoAim: this.input.autoAim,
       muted: this.sound.muted,
+      musicEnabled: this.sound.musicEnabled,
       controllerKind: this.input.controllerKind,
       pendingPerks: this.pendingPerks,
       perkTimeRatio: this.pendingPerks ? Math.max(0, this.perkTimer / PERK_TIMEOUT_SEC) : 0,

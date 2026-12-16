@@ -389,7 +389,7 @@ export function createEnemy(
  * Solid dark obsidian interior blocks background clutter while blazing neon outer borders
  * and crisp white-hot inner rims keep enemies brighter than all flying projectiles & sparks.
  */
-export function renderEnemy(ctx: CanvasRenderingContext2D, e: Enemy): void {
+export function renderEnemy(ctx: CanvasRenderingContext2D, e: Enemy, kickPulse = 0): void {
   ctx.save();
   ctx.translate(e.x, e.y);
 
@@ -415,6 +415,12 @@ export function renderEnemy(ctx: CanvasRenderingContext2D, e: Enemy): void {
     return;
   }
 
+  // Music-synced enemy beat throb (Everyday Shooter / Lumines / Geometry Wars feel!)
+  const beatScale = 1 + kickPulse * (e.kind === 'dreadnought' || e.kind === 'juggernaut' ? 0.08 : 0.14);
+  if (beatScale > 1.005) {
+    ctx.scale(beatScale, beatScale);
+  }
+
   const isHeavy = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell';
   const stroke = e.hitFlash > 0 ? '#ffffff' : e.color;
   const darkCore = 'rgba(5, 8, 16, 0.94)';
@@ -423,7 +429,7 @@ export function renderEnemy(ctx: CanvasRenderingContext2D, e: Enemy): void {
   ctx.strokeStyle = stroke;
   ctx.lineWidth = isHeavy ? 3.8 : 2.8;
   ctx.shadowColor = e.hitFlash > 0 ? '#ffffff' : e.glow;
-  ctx.shadowBlur = e.hitFlash > 0 ? 26 : isHeavy ? 24 : 18;
+  ctx.shadowBlur = e.hitFlash > 0 ? 26 : (isHeavy ? 24 : 18) + kickPulse * 10;
 
   const drawWhiteInnerRim = (scale = 0.72) => {
     ctx.save();
