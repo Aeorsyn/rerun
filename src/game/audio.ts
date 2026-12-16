@@ -489,4 +489,52 @@ export class SoundEngine {
     this.playSubDrop(now, fatal ? 120 : 100, 22, fatal ? 0.65 : 0.3, 0.5);
     this.playNoiseBurst(now, 650, fatal ? 0.45 : 0.2, 0.28);
   }
+
+  playFeverStart(): void {
+    if (this.muted || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const chord = [293.66, 440.0, 587.33, 880.0, 1174.66];
+    chord.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.045;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.06, t + 0.36);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.4);
+    });
+    this.playSubDrop(now, 140, 34, 0.45, 0.36);
+  }
+
+  playPhaseSlash(): void {
+    if (this.muted || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1650, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.11);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  playVolatileDetonate(): void {
+    if (this.muted || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    this.playSubDrop(now, 130, 24, 0.55, 0.52);
+    this.playNoiseBurst(now, 1400, 0.42, 0.32);
+    for (let i = 0; i < this.spectrum.length; i++) {
+      this.spectrum[i] = Math.min(1, this.spectrum[i] + 0.75);
+    }
+  }
 }

@@ -83,6 +83,16 @@ interface LensFlare {
   color: string;
 }
 
+interface VolatileCore {
+  x: number;
+  y: number;
+  radius: number;
+  pulse: number;
+  life: number;
+  hp: number;
+  maxHp: number;
+}
+
 export class RerunEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -117,6 +127,7 @@ export class RerunEngine {
   private hitStopTimer = 0;
   private damageFlash = 0;
   private empFlash = 0;
+  private chromaticFlash = 0;
   private speedLinesAlpha = 0;
   private lastBeat: BeatState = {
     kickPulse: 0,
@@ -139,6 +150,7 @@ export class RerunEngine {
   private enemies: Enemy[] = [];
   private geoms: Geom[] = [];
   private powerups: PowerupDrop[] = [];
+  private volatileCores: VolatileCore[] = [];
   private casings: ShellCasing[] = [];
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
@@ -163,6 +175,11 @@ export class RerunEngine {
   private ambushTimer = 18;
   private dreadnoughtTimer = 42;
   private powerupTimer = 14;
+  private volatileTimer = 11;
+  private feverCharge = 0;
+  private feverTimer = 0;
+  private killStreak = 0;
+  private killStreakTimer = 0;
   private droneFireTimer = 0;
   private droneOrbitAngle = 0;
 
@@ -371,6 +388,7 @@ export class RerunEngine {
     this.enemies = [];
     this.geoms = [];
     this.powerups = [];
+    this.volatileCores = [];
     this.casings = [];
     this.particles = [];
     this.shockwaves = [];
@@ -402,6 +420,7 @@ export class RerunEngine {
     this.hitStopTimer = 0;
     this.damageFlash = 0;
     this.empFlash = 0;
+    this.chromaticFlash = 0;
     this.speedLinesAlpha = 0;
     this.score = 0;
     this.multiplier = 1;
@@ -414,6 +433,11 @@ export class RerunEngine {
     this.ambushTimer = 16;
     this.dreadnoughtTimer = 38;
     this.powerupTimer = 12;
+    this.volatileTimer = 10;
+    this.feverCharge = 0;
+    this.feverTimer = 0;
+    this.killStreak = 0;
+    this.killStreakTimer = 0;
     this.droneFireTimer = 0;
     this.pendingPerks = null;
     this.perkTimer = 0;
@@ -467,6 +491,10 @@ export class RerunEngine {
     for (const pu of this.powerups) {
       pu.x += dx;
       pu.y += dy;
+    }
+    for (const vc of this.volatileCores) {
+      vc.x += dx;
+      vc.y += dy;
     }
     for (const c of this.casings) {
       c.x += dx;
@@ -609,6 +637,7 @@ export class RerunEngine {
 
     this.damageFlash = Math.max(0, this.damageFlash - rawDt * 2.4);
     this.empFlash = Math.max(0, this.empFlash - rawDt * 2.2);
+    this.chromaticFlash = Math.max(0, this.chromaticFlash - rawDt * 2.6);
     this.speedLinesAlpha = Math.max(0, this.speedLinesAlpha - rawDt * 3.0);
 
     // Smoothly recover timeScale back to 1.0 and spring-damp camera zoom toward baseCamZoom
@@ -766,7 +795,23 @@ export class RerunEngine {
       this.updateCoopRevive(dt);
     }
 
+    // Advance HYPER-FEVER overdrive & kill streak timers
+    if (this.feverTimer > 0) {
+      this.feverTimer = Math.max(0, this.feverTimer - dt);
+      if (this.feverTimer === 0) {
+        this.feverCharge = 0;
+      }
+    } else if (this.feverCharge > 0) {
+      this.feverCharge = Math.max(0, this.feverCharge - dt * 0.042);
+    }
+
+    if (this.killStreakTimer > 0) {
+      this.killStreakTimer -= dt;
+      if (this.killStreakTimer <= 0) this.killStreak = 0;
+    }
+
     this.updateWaveDirector(dt);
+    this.updateVolatileCores(dt);
     this.updateBullets(dt);
     this.updateEnemies(dt);
     this.updateGeomsAndPowerups(dt);
@@ -783,6 +828,181 @@ export class RerunEngine {
     if (this.hudEmitAccum >= 0.05) {
       this.hudEmitAccum = 0;
       this.emitHud();
+    }
+  }
+
+  private showBanner(title: string, subtitle: string, duration = 1.25): void {
+    this.levelUpBanner = {
+      title,
+      subtitle,
+      timer: duration,
+      maxTimer: duration,
+    };
+  }
+
+  private spawnLensFlare(x: number, y: number, color: string, width = 260): void {
+    if (this.lensFlares.length < 10) {
+      this.lensFlares.push({ x, y, width, life: 0.28, maxLife: 0.28, color });
+    }
+  }
+
+  private addFever(amount: number): void {
+    if (this.feverTimer > 0) {
+      this.feverTimer = Math.min(6.5, this.feverTimer + amount * 1.4);
+      return;
+    }
+    this.feverCharge = Math.min(1, this.feverCharge + amount);
+    if (this.feverCharge >= 1) {
+      this.feverTimer = 6.5;
+      this.feverCharge = 1;
+      this.sound.playFeverStart();
+      this.input.rumble(220, 0.55, 0.7);
+      this.chromaticFlash = Math.max(this.chromaticFlash, 0.65);
+      this.grid.applyExplosiveForce(this.p1.x, this.p1.y, 340, 460);
+      this.grid.triggerMatrixPulse(this.p1.x, this.p1.y);
+      this.shockwaves.push({
+        x: this.p1.x,
+        y: this.p1.y,
+        radius: 14,
+        maxRadius: 340,
+        life: 0.45,
+        maxLife: 0.45,
+        color: '#facc15',
+        lineWidth: 4,
+        chromatic: true,
+      });
+      this.showBanner('HYPER-FEVER OVERDRIVE!', '2X SCORE • +40% FIRE RATE • +20% SPEED', 1.45);
+    }
+  }
+
+  private triggerGraze(p: Player, threatX: number, threatY: number): void {
+    const feverMult = this.feverTimer > 0 ? 2 : 1;
+    const bonus = 100 * this.multiplier * feverMult;
+    this.score += bonus;
+    if (this.score > this.bestScore) this.bestScore = this.score;
+    p.dashCooldown = Math.max(0, p.dashCooldown - 0.22);
+    this.addFever(0.085);
+    this.sound.playGraze();
+    const mx = (p.x + threatX) * 0.5;
+    const my = (p.y + threatY) * 0.5;
+    this.spawnImpactSparks(mx, my, 48, 5);
+    this.arcs.push({
+      points: [
+        { x: p.x, y: p.y },
+        { x: mx + (Math.random() - 0.5) * 14, y: my + (Math.random() - 0.5) * 14 },
+        { x: threatX, y: threatY },
+      ],
+      life: 0.14,
+      maxLife: 0.14,
+      color: '#fde047',
+    });
+    this.pushCallout(p.x, p.y - 26, `GRAZE +${bonus}`, '#fde047', 11);
+  }
+
+  private updateVolatileCores(dt: number): void {
+    this.volatileTimer -= dt;
+    if (this.volatileTimer <= 0 && this.volatileCores.length < 3) {
+      this.volatileTimer = Math.max(7.5, 13.5 - this.sector * 0.35);
+      // Spawn near combat area but not right on top of a player
+      let cx = this.worldW * 0.5;
+      let cy = this.worldH * 0.5;
+      for (let tries = 0; tries < 10; tries++) {
+        const tx = Math.max(140, Math.min(this.worldW - 140, this.camX + (Math.random() - 0.5) * 960));
+        const ty = Math.max(140, Math.min(this.worldH - 140, this.camY + (Math.random() - 0.5) * 620));
+        const nearest = this.nearestActivePlayer(tx, ty);
+        if (Math.hypot(tx - nearest.x, ty - nearest.y) > 190) {
+          cx = tx;
+          cy = ty;
+          break;
+        }
+      }
+      this.volatileCores.push({
+        x: cx,
+        y: cy,
+        radius: 18,
+        pulse: 0,
+        life: 24,
+        hp: 24,
+        maxHp: 24,
+      });
+      this.shockwaves.push({
+        x: cx,
+        y: cy,
+        radius: 44,
+        maxRadius: 12,
+        life: 0.3,
+        maxLife: 0.3,
+        color: '#f59e0b',
+        lineWidth: 2,
+      });
+    }
+
+    for (let i = this.volatileCores.length - 1; i >= 0; i--) {
+      const vc = this.volatileCores[i];
+      vc.pulse += dt * 5.2;
+      vc.life -= dt;
+      if (vc.life <= 0) {
+        this.volatileCores.splice(i, 1);
+      }
+    }
+  }
+
+  private detonateVolatileCore(core: VolatileCore, depth = 0): void {
+    const idx = this.volatileCores.indexOf(core);
+    if (idx !== -1) this.volatileCores.splice(idx, 1);
+
+    const blastR = 345 + depth * 35;
+    this.sound.playVolatileDetonate();
+    this.input.rumble(260, 0.75, 0.9);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.72);
+    this.chromaticFlash = Math.max(this.chromaticFlash, 0.85);
+    this.triggerCinematicBeat(0.24, 0.62);
+    this.grid.applyExplosiveForce(core.x, core.y, 480, blastR + 120);
+    this.grid.triggerMatrixPulse(core.x, core.y);
+    this.spawnLightBurst(core.x, core.y, '#fbbf24', 10, 340);
+    this.spawnLensFlare(core.x, core.y, '#fbbf24', 280);
+    this.shockwaves.push({
+      x: core.x,
+      y: core.y,
+      radius: 14,
+      maxRadius: blastR,
+      life: 0.48,
+      maxLife: 0.48,
+      color: depth > 0 ? '#38bdf8' : '#fbbf24',
+      lineWidth: 5,
+      chromatic: true,
+    });
+    this.pushCallout(
+      core.x,
+      core.y - 20,
+      depth > 0 ? `CHAIN BLAST x${depth + 1}!` : 'PLASMA BLAST!',
+      depth > 0 ? '#38bdf8' : '#fbbf24',
+      14
+    );
+
+    const dmg = 110 + this.p1.gunLevel * 14 + depth * 40;
+    for (const e of this.enemies) {
+      if (e.spawnTimer > 0 || e.hp <= 0 || e.kind === 'snakeBody') continue;
+      const dx = e.x - core.x;
+      const dy = e.y - core.y;
+      const d = Math.hypot(dx, dy);
+      if (d < blastR) {
+        const falloff = 1 - (d / blastR) * 0.45;
+        e.hp -= dmg * falloff;
+        e.hitFlash = 0.16;
+        if (d > 1) {
+          e.vx += (dx / d) * 320 * falloff;
+          e.vy += (dy / d) * 320 * falloff;
+        }
+      }
+    }
+
+    // Chain-detonate any other Volatile Core in range!
+    const chained = this.volatileCores.filter(
+      (other) => Math.hypot(other.x - core.x, other.y - core.y) < blastR + 85
+    );
+    for (const other of chained) {
+      this.detonateVolatileCore(other, depth + 1);
     }
   }
 
@@ -895,7 +1115,8 @@ export class RerunEngine {
     }
 
     // Movement
-    const baseSpeed = 355 * this.mods.moveSpeedMult;
+    const feverSpeedMult = this.feverTimer > 0 ? 1.2 : 1;
+    const baseSpeed = 355 * this.mods.moveSpeedMult * feverSpeedMult;
     if (p.dashTimer > 0) {
       p.dashTimer -= dt;
       p.vx = p.dashDirX * baseSpeed * 2.95;
@@ -909,8 +1130,15 @@ export class RerunEngine {
           angle: p.aimAngle,
           life: 0.28,
           maxLife: 0.28,
-          color: this.getPlayerTrailColor(p),
+          color: this.feverTimer > 0 ? `hsl(${(this.survivalTime * 280) % 360}, 100%, 66%)` : this.getPlayerTrailColor(p),
         });
+      }
+      // Dash-Slash triggers Volatile Plasma Cores too!
+      for (let i = this.volatileCores.length - 1; i >= 0; i--) {
+        const vc = this.volatileCores[i];
+        if (Math.hypot(p.x - vc.x, p.y - vc.y) < p.radius + vc.radius + 14) {
+          this.detonateVolatileCore(vc, 0);
+        }
       }
     } else {
       const targetVx = moveX * baseSpeed;
@@ -918,6 +1146,16 @@ export class RerunEngine {
       const accel = 1 - Math.exp(-15 * dt);
       p.vx += (targetVx - p.vx) * accel;
       p.vy += (targetVy - p.vy) * accel;
+      if (this.feverTimer > 0 && Math.hypot(p.vx, p.vy) > 120 && Math.random() < 0.35 && this.afterimages.length < 24) {
+        this.afterimages.push({
+          x: p.x,
+          y: p.y,
+          angle: p.aimAngle,
+          life: 0.2,
+          maxLife: 0.2,
+          color: `hsl(${(this.survivalTime * 320) % 360}, 100%, 64%)`,
+        });
+      }
     }
 
     p.x = Math.max(p.radius + 8, Math.min(this.worldW - p.radius - 8, p.x + p.vx * dt));
@@ -970,7 +1208,8 @@ export class RerunEngine {
     if (firing && p.fireCooldown <= 0) {
       this.firePlayerWeapon(p, tier);
       const overclockMult = p.overclockTimer > 0 ? 1.65 : 1;
-      p.fireCooldown = 1 / (tier.fireRate * this.mods.fireRateMult * overclockMult);
+      const feverFireMult = this.feverTimer > 0 ? 1.4 : 1;
+      p.fireCooldown = 1 / (tier.fireRate * this.mods.fireRateMult * overclockMult * feverFireMult);
     }
 
     // Orbital Sentinel Drones
@@ -1507,13 +1746,10 @@ export class RerunEngine {
             hitPlayer = true;
             break;
           }
-          // Clutch Graze: narrowly dodging an enemy projectile triggers spark-arc & bonus!
-          if (d < b.radius + p.radius + 22 && !b.hitIds.has(-p.playerIndex)) {
+          // Clutch Graze: narrowly dodging an enemy projectile triggers spark-arc, FEVER & dash refund!
+          if (d < b.radius + p.radius + 26 && !b.hitIds.has(-p.playerIndex)) {
             b.hitIds.add(-p.playerIndex);
-            this.score += 100 * this.multiplier;
-            this.sound.playGraze();
-            this.spawnImpactSparks((p.x + b.x) * 0.5, (p.y + b.y) * 0.5, 195, 5);
-            this.pushCallout(p.x, p.y - 26, 'GRAZE +100', '#7dd3fc', 11);
+            this.triggerGraze(p, b.x, b.y);
           }
         }
         if (!hitPlayer) nextBullets.push(b);
@@ -1521,6 +1757,25 @@ export class RerunEngine {
       }
 
       let consumed = false;
+
+      // Player bullets can shoot Volatile Plasma Cores to trigger chain-reaction blasts!
+      for (let vi = this.volatileCores.length - 1; vi >= 0; vi--) {
+        const vc = this.volatileCores[vi];
+        const vRad = vc.radius + b.radius + 4;
+        const vdx = b.x - vc.x;
+        const vdy = b.y - vc.y;
+        if (vdx * vdx + vdy * vdy <= vRad * vRad) {
+          vc.hp -= b.damage;
+          this.spawnImpactSparks(b.x, b.y, 44, 5);
+          if (vc.hp <= 0) {
+            this.detonateVolatileCore(vc, 0);
+          }
+          consumed = true;
+          break;
+        }
+      }
+      if (consumed) continue;
+
       for (const e of this.enemies) {
         if (e.spawnTimer > 0 || e.hp <= 0 || b.hitIds.has(e.id)) continue;
         const rad = e.radius + b.radius;
@@ -2034,11 +2289,51 @@ export class RerunEngine {
         }
       }
 
+      if (e.grazeCooldown && e.grazeCooldown > 0) {
+        e.grazeCooldown = Math.max(0, e.grazeCooldown - dt);
+      }
+
       for (const p of this.players) {
-        if (p.alive && !p.downed && p.invulnTimer <= 0) {
-          const hitDist = e.radius + p.radius - 3;
-          if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < hitDist * hitDist) {
-            this.damagePlayer(p);
+        if (!p.alive || p.downed) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        const dist2 = dx * dx + dy * dy;
+        const hitDist = e.radius + p.radius - 3;
+
+        // PHASE-SLASH: Dashing THROUGH enemies slices them, refunds 30% dash cooldown & builds FEVER!
+        if (p.dashTimer > 0 && e.kind !== 'snakeBody') {
+          const slashDist = e.radius + p.radius + 14;
+          if (dist2 < slashDist * slashDist && (e.grazeCooldown ?? 0) <= 0) {
+            e.grazeCooldown = 0.25;
+            e.hp -= 36 + p.gunLevel * 6;
+            e.hitFlash = 0.14;
+            p.dashCooldown = Math.max(0, p.dashCooldown - 0.5);
+            this.addFever(0.1);
+            this.sound.playPhaseSlash();
+            this.spawnImpactSparks(e.x, e.y, 192, 9);
+            this.shockwaves.push({
+              x: e.x,
+              y: e.y,
+              radius: 8,
+              maxRadius: 72,
+              life: 0.2,
+              maxLife: 0.2,
+              color: '#38bdf8',
+              lineWidth: 3,
+            });
+            this.pushCallout(e.x, e.y - 18, 'PHASE SLASH!', '#38bdf8', 11);
+            continue;
+          }
+        }
+
+        if (p.invulnTimer <= 0 && dist2 < hitDist * hitDist) {
+          this.damagePlayer(p);
+        } else if (p.invulnTimer <= 0 && (e.grazeCooldown ?? 0) <= 0) {
+          // Enemy Near-Miss Graze!
+          const grazeDist = e.radius + p.radius + 24;
+          if (dist2 < grazeDist * grazeDist) {
+            e.grazeCooldown = 0.85;
+            this.triggerGraze(p, e.x, e.y);
           }
         }
       }
@@ -2051,17 +2346,34 @@ export class RerunEngine {
 
   private killEnemy(e: Enemy, spawnChildren: boolean, newlySpawned?: Enemy[]): void {
     this.kills++;
-    const pts = e.scoreValue * this.multiplier;
+    const feverMult = this.feverTimer > 0 ? 2 : 1;
+    const pts = e.scoreValue * this.multiplier * feverMult;
     this.score += pts;
     if (this.score > this.bestScore) this.bestScore = this.score;
 
     const heavy = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell' || e.kind === 'splitter';
     const bossTier = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell';
+    this.addFever(bossTier ? 0.18 : heavy ? 0.095 : 0.042);
+
+    // Rapid kill-streak tracking (fast-fading top-margin hype callouts!)
+    this.killStreak++;
+    this.killStreakTimer = 1.9;
+    if (this.killStreak === 10) {
+      this.showBanner('MEGA CHAIN x10', 'KEEP THE MOMENTUM', 0.95);
+    } else if (this.killStreak === 25) {
+      this.showBanner('UNSTOPPABLE x25', 'ARENA DOMINANCE', 1.05);
+    } else if (this.killStreak === 50) {
+      this.showBanner('GODLIKE x50', 'PURE FLOW STATE', 1.15);
+    } else if (this.killStreak === 100) {
+      this.showBanner('SINGULARITY x100!', 'BEYOND HUMAN', 1.25);
+    }
+
     this.sound.playEnemyKill(heavy);
     this.grid.applyExplosiveForce(e.x, e.y, bossTier ? 290 : heavy ? 220 : 92, bossTier ? 340 : heavy ? 280 : 155);
     this.spawnPolygonShards(e.x, e.y, e.color, bossTier ? 12 : heavy ? 7 : 3, bossTier ? 1.35 : 1);
 
     if (bossTier) {
+      this.chromaticFlash = Math.max(this.chromaticFlash, 0.72);
       this.triggerCinematicBeat(0.32, 0.52);
       this.spawnLightBurst(e.x, e.y, e.color, 9, 310);
       this.grid.triggerMatrixPulse(e.x, e.y);
@@ -2674,7 +2986,8 @@ export class RerunEngine {
     const viewBottom = this.camY + this.viewH * 0.5 * invZoom + 100;
 
     // 1. Tactical Carbon-Plate Floor + Parallax Depth + Beat-Synced Additive Warping Grid
-    const sectorHue = (198 + (this.sector - 1) * 22) % 360;
+    const baseHue = (198 + (this.sector - 1) * 22) % 360;
+    const sectorHue = this.feverTimer > 0 ? (baseHue + this.survivalTime * 120) % 360 : baseHue;
     this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY, this.lastBeat);
 
     // 2. Dynamic Muzzle Flash + Survivor Ambient Light Pools (Additive)
@@ -2801,9 +3114,54 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 6. Live Arena Powerups
+    // 6. Live Arena Powerups & Volatile Plasma Cores (shoot to chain-detonate!)
     for (const pu of this.powerups) {
       this.renderPowerup(ctx, pu);
+    }
+    for (const vc of this.volatileCores) {
+      const dmgRatio = 1 - Math.max(0, vc.hp / vc.maxHp);
+      const pulse = 1 + Math.sin(vc.pulse * 2) * 0.12 + dmgRatio * 0.18;
+      ctx.save();
+      ctx.translate(vc.x, vc.y);
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Outer blast-preview dashed ring
+      ctx.strokeStyle = dmgRatio > 0.3 ? 'rgba(251, 146, 60, 0.55)' : 'rgba(250, 204, 21, 0.32)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, vc.radius * 1.95 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Rotating amber/cyan plasma octahedron core
+      ctx.rotate(vc.pulse * 0.55);
+      const r = vc.radius * pulse;
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+      ctx.strokeStyle = dmgRatio > 0.4 ? '#ff5555' : '#fbbf24';
+      ctx.lineWidth = 2.6;
+      ctx.shadowColor = '#f59e0b';
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const rad = i % 2 === 0 ? r : r * 0.62;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // White-hot unstable inner nucleus
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     // 7. Shockwaves (Additive + Chromatic Tri-Rings)
@@ -3118,6 +3476,31 @@ export class RerunEngine {
     }
     if (this.empFlash > 0.01) {
       ctx.fillStyle = `rgba(56, 189, 248, ${(this.empFlash * 0.22).toFixed(2)})`;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+    if (this.chromaticFlash > 0.02) {
+      const cf = this.chromaticFlash;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(56, 189, 248, ${(cf * 0.14).toFixed(2)})`;
+      ctx.fillRect(0, 0, 18 + cf * 24, this.viewH);
+      ctx.fillStyle = `rgba(244, 63, 94, ${(cf * 0.14).toFixed(2)})`;
+      ctx.fillRect(this.viewW - (18 + cf * 24), 0, 18 + cf * 24, this.viewH);
+      ctx.restore();
+    }
+    if (this.phase === 'playing' && this.feverTimer > 0) {
+      const fHue = (this.survivalTime * 180) % 360;
+      const feverEdge = ctx.createRadialGradient(
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.min(this.viewW, this.viewH) * 0.42,
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.hypot(this.viewW, this.viewH) * 0.62
+      );
+      feverEdge.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      feverEdge.addColorStop(1, `hsla(${Math.round(fHue)}, 100%, 60%, 0.16)`);
+      ctx.fillStyle = feverEdge;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
@@ -3801,6 +4184,8 @@ export class RerunEngine {
       overclockRatio: Math.min(1, p.overclockTimer / 10),
       dronesRatio: Math.min(1, p.bonusDroneTimer / 14),
       magnetRatio: Math.min(1, p.magnetSurgeTimer / 7),
+      feverRatio: this.feverTimer > 0 ? Math.min(1, this.feverTimer / 6.5) : this.feverCharge,
+      feverActive: this.feverTimer > 0,
       autoFire: this.input.autoFire,
       autoAim: this.input.autoAim,
       muted: this.sound.muted,

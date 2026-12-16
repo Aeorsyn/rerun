@@ -523,6 +523,31 @@ body {
   transition: width 80ms linear;
 }
 
+.fever-track {
+  margin-top: 4px;
+  height: 4px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.fever-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #f59e0b, #ec4899);
+  transition: width 70ms linear;
+}
+
+.fever-fill.active {
+  background: linear-gradient(90deg, #fde047, #f43f5e, #c084fc, #38bdf8);
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.85);
+}
+
+.gun-hint.fever-hot {
+  color: #fde047;
+  text-shadow: 0 0 10px rgba(250, 204, 21, 0.8);
+}
+
 /* ================= MOBILE TOUCH BUTTONS ================= */
 .touch-actions {
   position: fixed;

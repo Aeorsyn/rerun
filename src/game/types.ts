@@ -125,6 +125,7 @@ export interface Bullet {
   hue: number;
   hitIds: Set<number>;
   fromEnemy?: boolean;
+  grazed?: boolean;
   trail?: Vec2[];
 }
 
@@ -155,6 +156,7 @@ export interface Enemy {
   absorbedCount: number;
   gravInfluence?: number;
   gravAngle?: number;
+  grazeCooldown?: number;
   parentId?: number;
   trail?: Vec2[];
 }
@@ -280,6 +282,8 @@ export interface HudSnapshot {
   overclockRatio: number;
   dronesRatio: number;
   magnetRatio: number;
+  feverRatio: number;
+  feverActive: boolean;
   autoFire: boolean;
   autoAim: boolean;
   muted: boolean;

@@ -56,6 +56,8 @@ const hudDashBar = document.getElementById('hud-dash-bar') as HTMLElement;
 const hudGunLevel = document.getElementById('hud-gun-level')!;
 const hudGunName = document.getElementById('hud-gun-name')!;
 const hudXpFill = document.getElementById('hud-xp-fill') as HTMLElement;
+const hudFeverFill = document.getElementById('hud-fever-fill') as HTMLElement;
+const hudFeverLabel = document.getElementById('hud-fever-label')!;
 const buffRow = document.getElementById('buff-row')!;
 
 const levelBanner = document.getElementById('level-banner')!;
@@ -131,6 +133,10 @@ const engine = new RerunEngine(canvas, (hud) => {
   hudGunLevel.textContent = `LV.${String(hud.gunLevel).padStart(2, '0')}`;
   hudGunName.textContent = hud.gunName;
   hudXpFill.style.width = `${Math.round(hud.xpRatio * 100)}%`;
+  hudFeverFill.style.width = `${Math.round(hud.feverRatio * 100)}%`;
+  hudFeverFill.classList.toggle('active', hud.feverActive);
+  hudFeverLabel.textContent = hud.feverActive ? 'HYPER-FEVER 2X!' : `FEVER ${Math.round(hud.feverRatio * 100)}%`;
+  hudFeverLabel.classList.toggle('fever-hot', hud.feverActive);
 
   btnAutoAim.textContent = hud.autoAim ? 'AIM: AUTO' : 'AIM: MAN';
   btnAutoAim.classList.toggle('active', hud.autoAim);
