@@ -153,6 +153,8 @@ export interface Enemy {
   chargeDirY: number;
   charging: boolean;
   absorbedCount: number;
+  gravInfluence?: number;
+  gravAngle?: number;
   parentId?: number;
   trail?: Vec2[];
 }

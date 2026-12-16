@@ -1613,22 +1613,25 @@ export class RerunEngine {
 
     const wells = this.enemies.filter((e) => e.kind === 'gravityWell' && e.spawnTimer <= 0 && e.hp > 0);
     for (const w of wells) {
-      this.grid.applyImplosiveForce(w.x, w.y, 28, 270);
+      const charge = Math.min(1, w.absorbedCount / 8);
+      this.grid.applyImplosiveForce(w.x, w.y, 38 + w.absorbedCount * 6, 330 + w.absorbedCount * 26);
       // Swirling accretion disk particles spiraling into the event horizon
-      if (Math.random() < 0.45 && this.particles.length < 620) {
+      if (Math.random() < 0.65 && this.particles.length < 660) {
         const a = Math.random() * Math.PI * 2;
-        const dist = 42 + Math.random() * 58;
+        const dist = 48 + Math.random() * (76 + w.absorbedCount * 10);
         const px = w.x + Math.cos(a) * dist;
         const py = w.y + Math.sin(a) * dist;
+        const roll = Math.random();
+        const col = roll < 0.36 ? '#c084fc' : roll < 0.72 ? '#ff2e63' : charge > 0.5 ? '#fef08a' : '#fb923c';
         this.particles.push({
           x: px,
           y: py,
-          vx: -Math.cos(a) * 140 - Math.sin(a) * 110,
-          vy: -Math.sin(a) * 140 + Math.cos(a) * 110,
-          size: 2.2,
-          life: 0.32,
-          maxLife: 0.32,
-          color: Math.random() > 0.4 ? '#fb923c' : '#ff4d4d',
+          vx: -Math.cos(a) * (165 + charge * 80) - Math.sin(a) * (135 + charge * 60),
+          vy: -Math.sin(a) * (165 + charge * 80) + Math.cos(a) * (135 + charge * 60),
+          size: 2.3 + charge * 0.9,
+          life: 0.34,
+          maxLife: 0.34,
+          color: col,
           drag: 0.96,
           spark: true,
         });
@@ -1638,8 +1641,9 @@ export class RerunEngine {
         const dx = w.x - p.x;
         const dy = w.y - p.y;
         const d = Math.hypot(dx, dy);
-        if (d < 340 && d > 18) {
-          const pull = (1 - d / 340) * 195 * dt;
+        const playerPullR = 380 + w.absorbedCount * 18;
+        if (d < playerPullR && d > 18) {
+          const pull = (1 - d / playerPullR) * (215 + w.absorbedCount * 14) * dt;
           p.vx += (dx / d) * pull;
           p.vy += (dy / d) * pull;
         }
@@ -1885,6 +1889,138 @@ export class RerunEngine {
           break;
       }
 
+      // Black-hole gravitational pull, orbital vortex swirl, color-distortion & event-horizon absorption!
+      if (e.kind !== 'gravityWell' && e.kind !== 'snakeBody') {
+        let strongestGrav = 0;
+        let strongestAngle = e.gravAngle ?? 0;
+        let absorbedBy: Enemy | null = null;
+
+        if (wells.length > 0) {
+          const isBoss = e.kind === 'dreadnought' || e.kind === 'juggernaut';
+          const massMult = isBoss ? 0.32 : e.kind === 'proton' ? 0.45 : 1.0;
+
+          for (const w of wells) {
+            if (w.hp <= 0) continue;
+            const dx = w.x - e.x;
+            const dy = w.y - e.y;
+            const d2 = dx * dx + dy * dy;
+            const pullR = 520 + w.absorbedCount * 34;
+            if (d2 >= pullR * pullR || d2 < 1) continue;
+
+            const d = Math.sqrt(d2);
+            const norm = 1 - d / pullR; // 0 at outer edge -> 1 at center
+            const strength = Math.pow(norm, 1.35);
+            const nx = dx / d;
+            const ny = dy / d;
+
+            // Strong inward gravitational pull + orbital accretion swirl!
+            const radialAccel = (620 + w.absorbedCount * 55) * strength * massMult;
+            const swirlAccel = (360 + w.absorbedCount * 28) * strength * massMult;
+            e.vx += (nx * radialAccel - ny * swirlAccel) * dt;
+            e.vy += (ny * radialAccel + nx * swirlAccel) * dt;
+
+            // Gently damp outward escape velocity when deeply trapped inside the well
+            if (strength > 0.35 && !isBoss) {
+              const damp = Math.pow(0.28, dt * strength);
+              e.vx *= damp;
+              e.vy *= damp;
+              e.vx += (nx * radialAccel * 0.42 - ny * swirlAccel * 0.28) * dt;
+              e.vy += (ny * radialAccel * 0.42 + nx * swirlAccel * 0.28) * dt;
+            }
+
+            if (strength > strongestGrav) {
+              strongestGrav = strength;
+              strongestAngle = Math.atan2(dy, dx);
+            }
+
+            // Event-horizon absorption of non-boss enemies!
+            const horizonR = w.radius * (1 + w.absorbedCount * 0.055) + e.radius * 0.65;
+            if (!isBoss && e.kind !== 'proton' && d < horizonR) {
+              absorbedBy = w;
+              break;
+            }
+          }
+        }
+
+        if (absorbedBy) {
+          absorbedBy.absorbedCount++;
+          absorbedBy.hp = Math.min(absorbedBy.maxHp * 1.6, absorbedBy.hp + 2.5);
+          this.grid.applyImplosiveForce(absorbedBy.x, absorbedBy.y, 120, 260);
+          this.shockwaves.push({
+            x: absorbedBy.x,
+            y: absorbedBy.y,
+            radius: absorbedBy.radius * 2.2,
+            maxRadius: 4,
+            life: 0.24,
+            maxLife: 0.24,
+            color: '#c084fc',
+            lineWidth: 2.5,
+          });
+          if (this.particles.length < 660) {
+            for (let k = 0; k < 10; k++) {
+              const a = Math.random() * Math.PI * 2;
+              const sp = 70 + Math.random() * 140;
+              this.particles.push({
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                size: 2.6,
+                life: 0.28,
+                maxLife: 0.28,
+                color: k % 2 === 0 ? '#c084fc' : '#ff2e63',
+                drag: 0.92,
+                spark: true,
+              });
+            }
+          }
+
+          // Supercritical Singularity Overload at 8 absorbed enemies!
+          if (absorbedBy.absorbedCount >= 8) {
+            absorbedBy.hp = 0;
+            this.sound.playEnemyKill(true);
+            this.grid.applyExplosiveForce(absorbedBy.x, absorbedBy.y, 440, 560);
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
+            this.shockwaves.push({
+              x: absorbedBy.x,
+              y: absorbedBy.y,
+              radius: 12,
+              maxRadius: 360,
+              life: 0.52,
+              maxLife: 0.52,
+              color: '#e879f9',
+              lineWidth: 4.5,
+              chromatic: true,
+            });
+            const threat = endlessThreatScale(this.survivalTime);
+            for (let pIdx = 0; pIdx < 8; pIdx++) {
+              const a = (pIdx / 8) * Math.PI * 2;
+              const proton = createEnemy(
+                'proton',
+                absorbedBy.x + Math.cos(a) * 26,
+                absorbedBy.y + Math.sin(a) * 26,
+                threat
+              );
+              proton.vx = Math.cos(a) * 320;
+              proton.vy = Math.sin(a) * 320;
+              newlySpawned.push(proton);
+            }
+          }
+          continue;
+        }
+
+        // Smoothly ramp/decay gravInfluence so color shift & spaghettification look fluid
+        const prevGrav = e.gravInfluence ?? 0;
+        if (strongestGrav > prevGrav) {
+          e.gravInfluence = Math.min(1, prevGrav + (strongestGrav - prevGrav) * Math.min(1, dt * 11));
+        } else {
+          e.gravInfluence = Math.max(0, prevGrav - dt * 2.2);
+        }
+        if (strongestGrav > 0.01) {
+          e.gravAngle = strongestAngle;
+        }
+      }
+
       if (e.kind !== 'snakeBody') {
         e.x += e.vx * dt;
         e.y += e.vy * dt;
@@ -2019,13 +2155,33 @@ export class RerunEngine {
       this.spawnPowerup(e.x, e.y);
     }
 
+    if (e.kind === 'gravityWell' && e.absorbedCount > 0) {
+      const bonusGeoms = Math.min(18, e.absorbedCount * 2);
+      for (let i = 0; i < bonusGeoms; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 85 + Math.random() * 140;
+        this.geoms.push({
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          value: 2,
+          xpValue: 5,
+          life: 12,
+          angle: Math.random() * Math.PI * 2,
+          magnetized: false,
+          hue: 295,
+        });
+      }
+    }
+
     if (spawnChildren && newlySpawned) {
       const threat = endlessThreatScale(this.survivalTime);
       if (e.kind === 'splitter') {
         for (let i = 0; i < 3; i++) {
           newlySpawned.push(createEnemy('miniSplitter', e.x + (Math.random() - 0.5) * 20, e.y + (Math.random() - 0.5) * 20, threat));
         }
-      } else if (e.kind === 'gravityWell') {
+      } else if (e.kind === 'gravityWell' && e.absorbedCount < 8) {
         for (let i = 0; i < 6; i++) {
           newlySpawned.push(createEnemy('proton', e.x + (Math.random() - 0.5) * 24, e.y + (Math.random() - 0.5) * 24, threat));
         }

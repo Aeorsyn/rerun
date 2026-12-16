@@ -421,22 +421,64 @@ export function renderEnemy(ctx: CanvasRenderingContext2D, e: Enemy, kickPulse =
     ctx.scale(beatScale, beatScale);
   }
 
+  // Black-hole gravitational distortion: tidal spaghettification + redshift/violet color warping!
+  const grav = e.kind !== 'gravityWell' ? Math.max(0, Math.min(1, e.gravInfluence ?? 0)) : 0;
+  let effectiveColor = e.color;
+  let effectiveGlow = e.glow;
+  if (grav > 0.02) {
+    // Shift hue dramatically from ultraviolet (285) -> neon magenta (320) -> searing Hawking crimson-orange (358/18)
+    const gravHue = (275 + grav * 98) % 360;
+    const gravLight = Math.round(58 + grav * 26);
+    effectiveColor = `hsl(${Math.round(gravHue)}, 100%, ${gravLight}%)`;
+    effectiveGlow = `hsla(${Math.round(gravHue)}, 100%, 62%, ${(0.75 + grav * 0.25).toFixed(2)})`;
+
+    // Siphon energy tail stretching toward the black hole
+    if (grav > 0.2 && e.gravAngle !== undefined) {
+      const pullLen = e.radius * (1.2 + grav * 2.6);
+      const sx = Math.cos(e.gravAngle) * pullLen;
+      const sy = Math.sin(e.gravAngle) * pullLen;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const grad = ctx.createLinearGradient(0, 0, sx, sy);
+      grad.addColorStop(0, `hsla(${Math.round(gravHue)}, 100%, 72%, ${(0.55 * grav).toFixed(2)})`);
+      grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = Math.max(2, e.radius * 0.48 * grav);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Tidal spaghettification stretch along the gravity vector
+    if (e.gravAngle !== undefined) {
+      ctx.rotate(e.gravAngle);
+      ctx.scale(1 + grav * 0.58, Math.max(0.55, 1 - grav * 0.3));
+      ctx.rotate(-e.gravAngle);
+    }
+  }
+
   const isHeavy = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell';
-  const stroke = e.hitFlash > 0 ? '#ffffff' : e.color;
-  const darkCore = 'rgba(5, 8, 16, 0.94)';
+  const stroke = e.hitFlash > 0 ? '#ffffff' : effectiveColor;
+  const darkCore =
+    grav > 0.15
+      ? `hsla(${Math.round((278 + grav * 86) % 360)}, 92%, ${Math.round(14 + grav * 24)}%, 0.94)`
+      : 'rgba(5, 8, 16, 0.94)';
 
   // Blazing outer neon halo for unmistakable prominence in chaotic late stages
   ctx.strokeStyle = stroke;
-  ctx.lineWidth = isHeavy ? 3.8 : 2.8;
-  ctx.shadowColor = e.hitFlash > 0 ? '#ffffff' : e.glow;
-  ctx.shadowBlur = e.hitFlash > 0 ? 26 : (isHeavy ? 24 : 18) + kickPulse * 10;
+  ctx.lineWidth = (isHeavy ? 3.8 : 2.8) + grav * 1.4;
+  ctx.shadowColor = e.hitFlash > 0 ? '#ffffff' : effectiveGlow;
+  ctx.shadowBlur = e.hitFlash > 0 ? 26 : (isHeavy ? 24 : 18) + kickPulse * 10 + grav * 16;
 
   const drawWhiteInnerRim = (scale = 0.72) => {
     ctx.save();
     ctx.scale(scale, scale);
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = grav > 0.35 ? `hsla(${Math.round((295 + grav * 70) % 360)}, 100%, 84%, 0.92)` : 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1.3 + grav * 0.6;
     ctx.stroke();
     ctx.restore();
   };
@@ -536,24 +578,59 @@ export function renderEnemy(ctx: CanvasRenderingContext2D, e: Enemy, kickPulse =
     }
 
     case 'gravityWell': {
-      const pulse = 1 + Math.sin(e.age * 9) * 0.1 + e.absorbedCount * 0.04;
+      const charge = Math.min(1, e.absorbedCount / 8);
+      const pulse = 1 + Math.sin(e.age * (9 + charge * 8)) * (0.1 + charge * 0.06) + e.absorbedCount * 0.055;
       const r = e.radius * pulse;
-      ctx.fillStyle = '#070104';
+
+      // Gravitational lensing aura (shows the visible pull field & color distortion zone)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const lensR = r * (3.6 + charge * 1.6);
+      const lens = ctx.createRadialGradient(0, 0, r * 0.9, 0, 0, lensR);
+      lens.addColorStop(0, `rgba(255, 46, 99, ${(0.34 + charge * 0.25).toFixed(2)})`);
+      lens.addColorStop(0.38, `rgba(168, 85, 247, ${(0.18 + charge * 0.14).toFixed(2)})`);
+      lens.addColorStop(0.72, 'rgba(99, 102, 241, 0.06)');
+      lens.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lens;
+      ctx.beginPath();
+      ctx.arc(0, 0, lensR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Pitch-black singularity event horizon
+      ctx.fillStyle = '#020005';
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.rotate(-e.age * 4.2);
+      // Counter-rotating blazing photon sphere + ultraviolet accretion arcs
+      ctx.save();
+      ctx.rotate(-e.age * (4.4 + charge * 3.5));
       ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.66, 0, Math.PI * 1.45);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#c084fc';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.62, 0, Math.PI * 1.4);
+      ctx.arc(0, 0, r * 1.28, 0.4, Math.PI * 1.25);
       ctx.stroke();
-      ctx.strokeStyle = '#fb923c';
+      ctx.restore();
+
+      ctx.save();
+      ctx.rotate(e.age * (3.1 + charge * 2.8));
+      ctx.strokeStyle = charge > 0.65 ? '#fef08a' : '#fb923c';
+      ctx.lineWidth = 2.4 + charge * 1.2;
       ctx.beginPath();
-      ctx.arc(0, 0, r * 1.35, 0, Math.PI * 0.7);
+      ctx.arc(0, 0, r * 1.52, 0, Math.PI * 0.85);
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.52, Math.PI, Math.PI * 1.75);
+      ctx.stroke();
+      ctx.restore();
       break;
     }
 
