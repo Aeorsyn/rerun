@@ -470,21 +470,74 @@ document.getElementById('submit-score-form')!.addEventListener('submit', async (
   renderBoardRows(res.entries, res.online);
 });
 
-document.getElementById('btn-touch-dash')!.addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  engine.input.triggerDash();
-});
-document.getElementById('btn-touch-bomb')!.addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  engine.input.triggerBomb();
-});
+document.getElementById('btn-touch-dash')!.addEventListener(
+  'touchstart',
+  (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    engine.input.triggerDash();
+  },
+  { passive: false }
+);
+document.getElementById('btn-touch-bomb')!.addEventListener(
+  'touchstart',
+  (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    engine.input.triggerBomb();
+  },
+  { passive: false }
+);
 
-perkOptions.addEventListener('click', (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-perk]');
-  if (!btn) return;
+let lastPerkTapTs = 0;
+function triggerPerkFromTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const btn = target.closest<HTMLElement>('[data-perk]');
+  if (!btn) return false;
+  const now = performance.now();
+  if (now - lastPerkTapTs < 140) return true;
+  lastPerkTapTs = now;
   btn.blur();
   const idx = Number(btn.dataset.perk);
-  if (Number.isInteger(idx)) engine.choosePerk(idx);
+  if (Number.isInteger(idx)) {
+    engine.choosePerk(idx);
+    return true;
+  }
+  return false;
+}
+
+// Multi-touch safe: works on finger-down while holding movement/aim sticks on canvas
+perkOptions.addEventListener(
+  'touchstart',
+  (e) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const el = document.elementFromPoint(t.clientX, t.clientY) ?? t.target;
+      if (triggerPerkFromTarget(el)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
+  },
+  { passive: false }
+);
+
+// Desktop / stylus instant press: triggers on press without stealing focus or breaking WASD/firing
+perkOptions.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') return;
+  if (triggerPerkFromTarget(e.target)) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+});
+
+// Fallback for keyboard / accessibility activation
+perkOptions.addEventListener('click', (e) => {
+  if (triggerPerkFromTarget(e.target)) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
 });
 
 window.addEventListener('keydown', (e) => {

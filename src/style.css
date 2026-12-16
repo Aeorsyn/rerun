@@ -425,6 +425,10 @@ body {
   cursor: pointer;
   color: var(--text-main);
   font-family: var(--font-display);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: transform 100ms ease, border-color 100ms ease;
 }
 

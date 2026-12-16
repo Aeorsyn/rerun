@@ -193,6 +193,7 @@ export class InputManager {
 
     window.addEventListener('pointerup', (e) => {
       if (e.pointerType === 'touch') return;
+      if (this.isInteractiveUiTarget(e.target) && e.pointerId !== this.activePointerId) return;
       if (e.button === 0 || e.pointerId === this.activePointerId) {
         this.mouseDown = false;
         this.activePointerId = null;
@@ -214,6 +215,7 @@ export class InputManager {
     });
 
     window.addEventListener('mouseup', (e) => {
+      if (this.isInteractiveUiTarget(e.target)) return;
       if (e.button === 0) this.mouseDown = false;
     });
 
