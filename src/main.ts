@@ -12,7 +12,7 @@ import {
 import { RerunEngine } from './game/engine';
 import { fetchLeaderboard, loadCallsign, submitScore, type LeaderboardEntry } from './game/leaderboard';
 import { ARCADE_MODES, type ArcadeModeId } from './game/modes';
-import { MATRIX_COLOR_PRESETS, type FxQuality, type MatrixColorMode } from './game/settings';
+import { MATRIX_COLOR_PRESETS, ZOOM_PRESETS, type FxQuality, type MatrixColorMode, type ZoomPreset } from './game/settings';
 import type { RunSummary } from './game/types';
 
 function formatTime(sec: number): string {
@@ -78,6 +78,7 @@ const touchActions = document.getElementById('touch-actions')!;
 
 const btnAutoAim = document.getElementById('btn-autoaim')!;
 const btnAutoFire = document.getElementById('btn-autofire')!;
+const btnZoom = document.getElementById('btn-zoom')!;
 const btnBgm = document.getElementById('btn-bgm')!;
 const btnMute = document.getElementById('btn-mute')!;
 const hudTrack = document.getElementById('hud-track')!;
@@ -339,6 +340,14 @@ const valMatrixSpeed = document.getElementById('val-matrix-speed')!;
 const valSpaceIntensity = document.getElementById('val-space-intensity')!;
 const matrixColorGrid = document.getElementById('matrix-color-grid')!;
 const fxQualityRow = document.getElementById('fx-quality-row')!;
+const zoomPresetRow = document.getElementById('zoom-preset-row')!;
+
+function syncZoomButton(): void {
+  const cur = engine.getVisualSettings().zoomPreset;
+  const def = ZOOM_PRESETS.find((z) => z.id === cur) ?? ZOOM_PRESETS[1];
+  btnZoom.textContent = `VIEW: ${def.short}`;
+  btnZoom.classList.toggle('active', cur !== 'normal');
+}
 
 function renderVisualsMenu(): void {
   const s = engine.getVisualSettings();
@@ -360,6 +369,11 @@ function renderVisualsMenu(): void {
   fxQualityRow.querySelectorAll<HTMLButtonElement>('[data-fx]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.fx === s.fxQuality);
   });
+
+  zoomPresetRow.innerHTML = ZOOM_PRESETS.map(
+    (z) => `<button type="button" class="quality-btn ${z.id === s.zoomPreset ? 'active' : ''}" data-zoom="${z.id}">${z.label} ${z.short}</button>`
+  ).join('');
+  syncZoomButton();
 }
 
 sliderMatrixLines.addEventListener('input', () => {
@@ -391,6 +405,13 @@ fxQualityRow.addEventListener('click', (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-fx]');
   if (!btn) return;
   engine.setVisualSettings({ ...engine.getVisualSettings(), fxQuality: btn.dataset.fx as FxQuality });
+  renderVisualsMenu();
+});
+
+zoomPresetRow.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-zoom]');
+  if (!btn?.dataset.zoom) return;
+  engine.setZoomPreset(btn.dataset.zoom as ZoomPreset);
   renderVisualsMenu();
 });
 
@@ -511,6 +532,10 @@ bindHudButton('btn-rerun', () => {
 });
 bindHudButton('btn-autoaim', () => engine.input.toggleAutoAim());
 bindHudButton('btn-autofire', () => engine.input.toggleAutoFire());
+bindHudButton('btn-zoom', () => {
+  engine.stepZoom(1, true);
+  syncZoomButton();
+});
 bindHudButton('btn-bgm', () => {
   engine.sound.unlock();
   engine.sound.toggleMusic();
@@ -640,8 +665,39 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyN') {
     engine.sound.unlock();
     engine.sound.nextMovement();
+  } else if (e.code === 'KeyZ') {
+    engine.stepZoom(1, true);
+    syncZoomButton();
+  } else if (e.code === 'Minus' || e.code === 'BracketLeft') {
+    engine.stepZoom(1, false); // zoom out
+    syncZoomButton();
+  } else if (e.code === 'Equal' || e.code === 'BracketRight') {
+    engine.stepZoom(-1, false); // zoom in
+    syncZoomButton();
   }
 });
+
+let lastWheelZoomTs = 0;
+window.addEventListener(
+  'wheel',
+  (e) => {
+    const anyOverlay =
+      !overlayTitle.classList.contains('hidden') ||
+      !overlayPause.classList.contains('hidden') ||
+      !overlayGameOver.classList.contains('hidden') ||
+      !overlayArmory.classList.contains('hidden') ||
+      !overlayBoard.classList.contains('hidden') ||
+      !overlayVisuals.classList.contains('hidden') ||
+      !overlayMultiplayer.classList.contains('hidden');
+    if (anyOverlay || Math.abs(e.deltaY) < 8) return;
+    const now = performance.now();
+    if (now - lastWheelZoomTs < 140) return;
+    lastWheelZoomTs = now;
+    engine.stepZoom(e.deltaY > 0 ? 1 : -1, false);
+    syncZoomButton();
+  },
+  { passive: true }
+);
 
 function renderModeGrid(): void {
   const active = engine.getArcadeMode();
@@ -665,5 +721,6 @@ modeGrid.addEventListener('click', (e) => {
   renderModeGrid();
 });
 
+syncZoomButton();
 renderModeGrid();
 engine.startLoop();

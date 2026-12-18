@@ -373,7 +373,7 @@ export class InputManager {
   private prevP2KbDash = false;
   private prevP2KbBomb = false;
 
-  poll(camX: number, camY: number, viewW: number, viewH: number, coopMode = false): InputState {
+  poll(camX: number, camY: number, viewW: number, viewH: number, coopMode = false, camZoom = 1): InputState {
     let moveX = 0;
     let moveY = 0;
     if (this.keys.has('KeyW')) moveY -= 1;
@@ -573,8 +573,9 @@ export class InputManager {
       this.prevGp2 = { bomb: gp2Bomb, dash: gp2Dash };
     }
 
-    const aimWorldX = camX - viewW * 0.5 + this.mouseScreenX;
-    const aimWorldY = camY - viewH * 0.5 + this.mouseScreenY;
+    const z = Math.max(0.35, camZoom);
+    const aimWorldX = camX + (this.mouseScreenX - viewW * 0.5) / z;
+    const aimWorldY = camY + (this.mouseScreenY - viewH * 0.5) / z;
 
     const state: InputState = {
       moveX,

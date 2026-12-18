@@ -6,7 +6,7 @@ import { drawColorGlow, drawHueGlow } from './glowCache';
 import { SpringGrid } from './grid';
 import { InputManager } from './input';
 import { getArcadeMode, type ArcadeModeId } from './modes';
-import { loadVisualSettings, saveVisualSettings, type VisualSettings } from './settings';
+import { getZoomMult, loadVisualSettings, saveVisualSettings, ZOOM_PRESETS, type VisualSettings, type ZoomPreset } from './settings';
 import type {
   ArcBolt,
   Bullet,
@@ -266,6 +266,27 @@ export class RerunEngine {
     this.emitHud();
   }
 
+  setZoomPreset(preset: ZoomPreset): void {
+    this.setVisualSettings({ ...this.visualSettings, zoomPreset: preset });
+    const def = ZOOM_PRESETS.find((z) => z.id === preset);
+    if (def && this.phase === 'playing' && this.players[0]) {
+      this.pushCallout(this.players[0].x, this.players[0].y - 34, `VIEW: ${def.label} (${def.short})`, '#38bdf8', 11);
+    }
+    this.emitHud();
+  }
+
+  stepZoom(delta: number, wrap = false): ZoomPreset {
+    const idx = Math.max(0, ZOOM_PRESETS.findIndex((z) => z.id === this.visualSettings.zoomPreset));
+    const nextIdx = wrap
+      ? (idx + delta + ZOOM_PRESETS.length) % ZOOM_PRESETS.length
+      : Math.max(0, Math.min(ZOOM_PRESETS.length - 1, idx + delta));
+    const next = ZOOM_PRESETS[nextIdx].id;
+    if (next !== this.visualSettings.zoomPreset) {
+      this.setZoomPreset(next);
+    }
+    return next;
+  }
+
   private get p1(): Player {
     return this.players[0];
   }
@@ -466,7 +487,7 @@ export class RerunEngine {
     this.campAnchorX = this.worldW * 0.5;
     this.campAnchorY = this.worldH * 0.5;
     this.campTimer = 0;
-    this.camZoom = 1;
+    this.camZoom = getZoomMult(this.visualSettings.zoomPreset);
     this.camZoomVel = 0;
     this.timeScale = 1;
     this.shakeTrauma = 0;
@@ -713,7 +734,7 @@ export class RerunEngine {
   }
 
   private update(rawDt: number): void {
-    const inp = this.input.poll(this.camX, this.camY, this.viewW, this.viewH, this.coopMode);
+    const inp = this.input.poll(this.camX, this.camY, this.viewW, this.viewH, this.coopMode, this.camZoom);
     this.lastAimScreenX = inp.aimScreenX;
     this.lastAimScreenY = inp.aimScreenY;
     this.lastUsingStickAim = inp.usingStickAim;
@@ -723,11 +744,12 @@ export class RerunEngine {
     this.chromaticFlash = Math.max(0, this.chromaticFlash - rawDt * 2.6);
     this.speedLinesAlpha = Math.max(0, this.speedLinesAlpha - rawDt * 3.0);
 
-    // Smoothly recover timeScale back to 1.0 and spring-damp camera zoom toward baseCamZoom
+    // Smoothly recover timeScale back to 1.0 and spring-damp camera zoom toward baseCamZoom * userZoom
     this.timeScale += (1 - this.timeScale) * Math.min(1, rawDt * 6.5);
-    const zoomForce = (this.baseCamZoom - this.camZoom) * 130;
+    const targetZoom = this.baseCamZoom * getZoomMult(this.visualSettings.zoomPreset);
+    const zoomForce = (targetZoom - this.camZoom) * 130;
     this.camZoomVel = (this.camZoomVel + zoomForce * rawDt) * Math.pow(0.015, rawDt);
-    this.camZoom = Math.max(0.72, Math.min(1.12, this.camZoom + this.camZoomVel * rawDt));
+    this.camZoom = Math.max(0.38, Math.min(1.48, this.camZoom + this.camZoomVel * rawDt));
 
     const dt = rawDt * this.timeScale;
 
@@ -3169,7 +3191,7 @@ export class RerunEngine {
     this.camY += (targetY - this.camY) * smooth;
 
     const margin = 120;
-    const invZoom = 1 / Math.max(0.65, this.camZoom);
+    const invZoom = 1 / Math.max(0.36, this.camZoom);
     const halfW = this.viewW * 0.5 * invZoom;
     const halfH = this.viewH * 0.5 * invZoom;
     if (this.worldW > halfW * 2) {
@@ -3241,7 +3263,7 @@ export class RerunEngine {
     }
     ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
 
-    const invZoom = 1 / Math.max(0.65, this.camZoom);
+    const invZoom = 1 / Math.max(0.36, this.camZoom);
     const viewLeft = this.camX - this.viewW * 0.5 * invZoom - 100;
     const viewTop = this.camY - this.viewH * 0.5 * invZoom - 100;
     const viewRight = this.camX + this.viewW * 0.5 * invZoom + 100;
@@ -3934,7 +3956,7 @@ export class RerunEngine {
     ctx.strokeRect(0, 0, mapW, mapH);
 
     // Current camera viewport box
-    const invZoom = 1 / Math.max(0.65, this.camZoom);
+    const invZoom = 1 / Math.max(0.36, this.camZoom);
     const vw = this.viewW * invZoom * sx;
     const vh = this.viewH * invZoom * sy;
     const vx = Math.max(0, Math.min(mapW - vw, this.camX * sx - vw * 0.5));

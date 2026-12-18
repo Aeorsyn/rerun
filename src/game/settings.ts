@@ -8,6 +8,7 @@ export type MatrixColorMode =
   | 'sector';
 
 export type FxQuality = 'standard' | 'ultra' | 'hyper';
+export type ZoomPreset = 'close' | 'normal' | 'tactical' | 'wide' | 'command';
 
 export interface VisualSettings {
   matrixLines: number; // 0..240
@@ -15,9 +16,22 @@ export interface VisualSettings {
   matrixColor: MatrixColorMode;
   spaceIntensity: number; // 0..1.5
   fxQuality: FxQuality;
+  zoomPreset: ZoomPreset;
 }
 
 const SETTINGS_KEY = 'rerun_visual_settings_v1';
+
+export const ZOOM_PRESETS: Array<{ id: ZoomPreset; label: string; short: string; mult: number }> = [
+  { id: 'close', label: 'CLOSE', short: '1.3×', mult: 1.3 },
+  { id: 'normal', label: 'NORMAL', short: '1.0×', mult: 1.0 },
+  { id: 'tactical', label: 'TACTICAL', short: '0.8×', mult: 0.82 },
+  { id: 'wide', label: 'WIDE', short: '0.7×', mult: 0.68 },
+  { id: 'command', label: 'COMMAND', short: '0.5×', mult: 0.54 },
+];
+
+export function getZoomMult(preset: ZoomPreset): number {
+  return ZOOM_PRESETS.find((z) => z.id === preset)?.mult ?? 1.0;
+}
 
 export const MATRIX_COLOR_PRESETS: Array<{ id: MatrixColorMode; label: string; hex: string; hue: number | null }> = [
   { id: 'matrix', label: 'MATRIX GREEN', hex: '#10b981', hue: 148 },
@@ -35,6 +49,7 @@ export const DEFAULT_VISUAL_SETTINGS: VisualSettings = {
   matrixColor: 'matrix',
   spaceIntensity: 1.0,
   fxQuality: 'ultra',
+  zoomPreset: 'normal',
 };
 
 export function loadVisualSettings(): VisualSettings {
@@ -53,6 +68,9 @@ export function loadVisualSettings(): VisualSettings {
         parsed.fxQuality === 'standard' || parsed.fxQuality === 'ultra' || parsed.fxQuality === 'hyper'
           ? parsed.fxQuality
           : DEFAULT_VISUAL_SETTINGS.fxQuality,
+      zoomPreset: ZOOM_PRESETS.some((z) => z.id === parsed.zoomPreset)
+        ? (parsed.zoomPreset as ZoomPreset)
+        : DEFAULT_VISUAL_SETTINGS.zoomPreset,
     };
   } catch {
     return { ...DEFAULT_VISUAL_SETTINGS };
