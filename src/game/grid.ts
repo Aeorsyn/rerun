@@ -1,4 +1,5 @@
 import type { BeatState } from './audio';
+import { renderBiomeLayer } from './biomes';
 import { DEFAULT_VISUAL_SETTINGS, MATRIX_COLOR_PRESETS, type VisualSettings } from './settings';
 
 /**
@@ -63,6 +64,9 @@ export class SpringGrid {
   private points: GridPoint[];
   private stars: DeepStar[];
   private streams: MatrixStream[];
+  private currentBiomeIdx = 0;
+  private prevBiomeIdx = 0;
+  private biomeBlend = 1;
   private comets: CosmicComet[] = [];
   private nebulaCanvas: HTMLCanvasElement | null = null;
   private settings: VisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
@@ -314,8 +318,25 @@ export class SpringGrid {
     }
   }
 
+  setBiome(idx: number, instant = false): void {
+    if (instant) {
+      this.currentBiomeIdx = idx;
+      this.prevBiomeIdx = idx;
+      this.biomeBlend = 1;
+      return;
+    }
+    if (idx !== this.currentBiomeIdx) {
+      this.prevBiomeIdx = this.currentBiomeIdx;
+      this.currentBiomeIdx = idx;
+      this.biomeBlend = 0;
+    }
+  }
+
   update(dt: number): void {
     this.elapsed += dt;
+    if (this.biomeBlend < 1) {
+      this.biomeBlend = Math.min(1, this.biomeBlend + dt / 3.5);
+    }
     if (this.pulseAlpha > 0) {
       this.pulseRadius += dt * 1350;
       this.pulseAlpha = Math.max(0, this.pulseAlpha - dt * 1.15);
@@ -490,6 +511,47 @@ export class SpringGrid {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // 3b. Score-Progression Evolving Biome Landscape (cross-fades smoothly & fluctuates with sectorHue + beat!)
+    if (this.currentBiomeIdx !== 0 || this.prevBiomeIdx !== 0) {
+      const vw = viewRight - viewLeft;
+      const vh = viewBottom - viewTop;
+      const parallaxX = camX - midX;
+      const t = this.biomeBlend;
+      const smooth = t * t * (3 - 2 * t);
+      if (smooth < 0.99 && this.prevBiomeIdx !== 0) {
+        renderBiomeLayer(
+          ctx,
+          this.prevBiomeIdx,
+          viewLeft,
+          viewTop,
+          vw,
+          vh,
+          sectorHue,
+          1 - smooth,
+          this.elapsed,
+          kick,
+          bass,
+          parallaxX
+        );
+      }
+      if (smooth > 0.01 && this.currentBiomeIdx !== 0) {
+        renderBiomeLayer(
+          ctx,
+          this.currentBiomeIdx,
+          viewLeft,
+          viewTop,
+          vw,
+          vh,
+          sectorHue,
+          smooth,
+          this.elapsed,
+          kick,
+          bass,
+          parallaxX
+        );
+      }
     }
 
     // 4. Customizable Matrix-style floating code streams (flares brighter on snare/kick!)

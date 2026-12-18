@@ -1,4 +1,5 @@
 import { SoundEngine, type BeatState } from './audio';
+import { BIOMES, getBiomeIndexForScore, getNextBiomeThreshold } from './biomes';
 import { loadLoadout, recordRunStats, saveLoadout, type LoadoutSelection } from './cosmetics';
 import { createEnemy, endlessThreatScale, renderEnemy, resetEnemyIds } from './enemies';
 import { drawColorGlow, drawHueGlow } from './glowCache';
@@ -153,6 +154,7 @@ export class RerunEngine {
   private hvtTimer = 0;
   private bountiesClaimed = 0;
   private blitzTimer = 120;
+  private currentBiomeIdx = 0;
   private lastAimScreenX = window.innerWidth * 0.5;
   private lastAimScreenY = window.innerHeight * 0.5;
   private lastUsingStickAim = false;
@@ -495,6 +497,8 @@ export class RerunEngine {
     this.hvtTimer = 0;
     this.bountiesClaimed = 0;
     this.blitzTimer = 120;
+    this.currentBiomeIdx = 0;
+    this.grid.setBiome(0, true);
     this.sound.setMode(this.arcadeMode);
 
     if (this.arcadeMode === 'overdrive') {
@@ -898,6 +902,20 @@ export class RerunEngine {
 
     this.updateWaveDirector(dt * (this.arcadeMode === 'overdrive' ? 1.38 : 1));
     this.updateArcadeObjective(dt);
+
+    // Score-progression biome transitions: 100M -> 150M -> 200M -> 250M...
+    const targetBiome = getBiomeIndexForScore(this.score);
+    if (targetBiome !== this.currentBiomeIdx) {
+      this.currentBiomeIdx = targetBiome;
+      this.grid.setBiome(targetBiome);
+      this.grid.triggerMatrixPulse(this.camX, this.camY);
+      this.sound.playLevelUp();
+      this.chromaticFlash = Math.max(this.chromaticFlash, 0.55);
+      const b = BIOMES[targetBiome];
+      const nextM = Math.round(getNextBiomeThreshold(this.score) / 1_000_000);
+      this.showBanner(`REALM SHIFT // ${b.name}`, `${b.subtitle} • NEXT: ${nextM}M`, 2.0);
+    }
+
     this.updateVolatileCores(dt);
     this.updateBullets(dt);
     this.updateEnemies(dt);
@@ -3231,7 +3249,12 @@ export class RerunEngine {
 
     // 1. Tactical Carbon-Plate Floor + Parallax Depth + Beat-Synced Additive Warping Grid
     const modeDef = getArcadeMode(this.arcadeMode);
-    const baseHue = (modeDef.baseHue + (this.sector - 1) * 18) % 360;
+    let baseHue = (modeDef.baseHue + (this.sector - 1) * 18) % 360;
+    if (this.currentBiomeIdx > 0) {
+      const bHue = BIOMES[this.currentBiomeIdx].hue;
+      const diff = ((bHue - baseHue + 540) % 360) - 180;
+      baseHue = (baseHue + diff * 0.35 + 360) % 360;
+    }
     const sectorHue = this.feverTimer > 0 ? (baseHue + this.survivalTime * 120) % 360 : baseHue;
     this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY, this.lastBeat, this.perfScale);
 
@@ -4503,7 +4526,10 @@ export class RerunEngine {
     const tier = getGunTier(p.gunLevel);
     const multNeeded = 10 + Math.floor(this.multiplier * 1.6);
     const threatLabels = ['LOW', 'ELEVATED', 'HIGH', 'SEVERE', 'CRITICAL', 'EXTREME', 'APEX', 'IMPOSSIBLE', 'NIGHTMARE', 'SINGULARITY', 'OMEGA'];
-    const threatLabel = threatLabels[Math.min(threatLabels.length - 1, this.sector - 1)];
+    const threatLabel =
+      this.currentBiomeIdx > 0
+        ? BIOMES[this.currentBiomeIdx].name
+        : threatLabels[Math.min(threatLabels.length - 1, this.sector - 1)];
 
     this.onHudUpdate({
       phase: this.phase,
