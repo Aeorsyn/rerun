@@ -1,0 +1,13 @@
+{
+  "name": "RERUN",
+  "short_name": "RERUN",
+  "description": "Endless neon-tactical top-down twin-stick survivor shooter.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#04060b",
+  "theme_color": "#04060b",
+  "icons": [
+    { "src": "./apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

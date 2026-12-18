@@ -3050,11 +3050,32 @@ export class RerunEngine {
         const tier = getGunTier(p.gunLevel);
         const hue = p.playerIndex === 2 ? 28 : this.feverTimer > 0 ? sectorHue : tier.accentHue;
         drawHueGlow(ctx, p.x, p.y, 138, hue, 0.28 + this.lastBeat.kickPulse * 0.08);
+        if (p.dashTimer > 0 || Math.hypot(p.vx, p.vy) > 190) {
+          const tx = p.x - Math.cos(p.aimAngle) * 18;
+          const ty = p.y - Math.sin(p.aimAngle) * 18;
+          drawHueGlow(ctx, tx, ty, p.dashTimer > 0 ? 78 : 44, p.dashTimer > 0 ? 195 : hue, p.dashTimer > 0 ? 0.65 : 0.3);
+        }
 
         if (p.muzzleFlash > 0.02) {
           const lx = p.x + Math.cos(p.aimAngle) * 30;
           const ly = p.y + Math.sin(p.aimAngle) * 30;
-          drawHueGlow(ctx, lx, ly, 210, hue, 0.52 * p.muzzleFlash);
+          drawHueGlow(ctx, lx, ly, 210, hue, 0.54 * p.muzzleFlash);
+          if (p.muzzleFlash > 0.18) {
+            // Crisp 4-point JWST-style anamorphic muzzle starburst
+            const flareLen = (16 + p.gunLevel * 0.9) * p.muzzleFlash;
+            ctx.save();
+            ctx.translate(lx, ly);
+            ctx.rotate(p.aimAngle);
+            ctx.strokeStyle = `rgba(255, 255, 255, ${(0.85 * p.muzzleFlash).toFixed(2)})`;
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.moveTo(-flareLen * 0.35, 0);
+            ctx.lineTo(flareLen * 1.45, 0);
+            ctx.moveTo(0, -flareLen * 0.72);
+            ctx.lineTo(0, flareLen * 0.72);
+            ctx.stroke();
+            ctx.restore();
+          }
         }
       }
 
@@ -3141,6 +3162,16 @@ export class RerunEngine {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      if (isSuper) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(0, -3.2 * sz);
+        ctx.lineTo(2.4 * sz, 0);
+        ctx.lineTo(0, 3.2 * sz);
+        ctx.lineTo(-2.4 * sz, 0);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
     }
     ctx.restore();
@@ -3193,11 +3224,15 @@ export class RerunEngine {
       ctx.restore();
     }
 
-    // 7. Shockwaves (Additive + Chromatic Tri-Rings)
+    // 7. Shockwaves (Additive + Chromatic Tri-Rings + HDR Plasma Bloom Flash!)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const s of this.shockwaves) {
       const alpha = Math.max(0, s.life / s.maxLife);
+      if (alpha > 0.35 && this.perfScale > 0.48) {
+        const flashAmt = (alpha - 0.35) / 0.65;
+        drawColorGlow(ctx, s.x, s.y, Math.min(260, s.maxRadius * 0.72), s.color, flashAmt * (s.chromatic ? 0.58 : 0.34));
+      }
       if (s.chromatic) {
         ctx.globalAlpha = alpha * 0.55;
         ctx.strokeStyle = '#38bdf8';
@@ -3220,7 +3255,7 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 8. Player Bullets + Additive Bloom (culled & adaptive for 60fps late-game firestorms!)
+    // 8. Player Bullets + Additive Bloom + White-Hot Laser Core Filament
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
@@ -3256,6 +3291,15 @@ export class RerunEngine {
       ctx.moveTo(b.prevX, b.prevY);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
+
+      if (b.isCrit || (drawBulletHalo && b.radius >= 5)) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = Math.max(1.2, b.radius * 0.36);
+        ctx.beginPath();
+        ctx.moveTo(b.prevX, b.prevY);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
     }
     ctx.restore();
 

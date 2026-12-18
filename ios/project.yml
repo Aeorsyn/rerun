@@ -1,0 +1,23 @@
+name: RERUN
+options:
+  bundleIdPrefix: com.aeorsyn
+  deploymentTarget:
+    iOS: "14.0"
+targets:
+  RERUN:
+    type: application
+    platform: iOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: RERUN
+        excludes:
+          - "**/*.md"
+    settings:
+      base:
+        INFOPLIST_FILE: RERUN/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.aeorsyn.rerun
+        PRODUCT_NAME: RERUN
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
