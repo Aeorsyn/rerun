@@ -413,7 +413,8 @@ export class SpringGrid {
     sectorHue: number,
     camX: number,
     camY: number,
-    beat?: BeatState
+    beat?: BeatState,
+    perfScale = 1
   ): void {
     const midX = this.width * 0.5;
     const midY = this.height * 0.5;
@@ -492,35 +493,52 @@ export class SpringGrid {
     }
 
     // 4. Customizable Matrix-style floating code streams (flares brighter on snare/kick!)
-    if (this.streams.length > 0) {
+    if (this.streams.length > 0 && perfScale > 0.25) {
       ctx.save();
       ctx.textAlign = 'center';
       const { hue: matrixHue, sat: matrixSat } = this.resolveMatrixHue(sectorHue);
       const tick = Math.floor(this.elapsed * 5 * Math.max(0.5, this.settings.matrixSpeed));
-      for (const s of this.streams) {
+      const streamStep = perfScale < 0.6 ? 3 : perfScale < 0.85 ? 2 : 1;
+      const glyphStep = perfScale < 0.7 ? 2 : 1;
+      let lastFontSize = -1;
+      const headAlpha = (0.44 + kick * 0.24).toFixed(2);
+      const headLight = Math.round(82 + snare * 16);
+      const headColor = `hsla(${matrixHue}, ${matrixSat}%, ${headLight}%, ${headAlpha})`;
+      const tailColorMid = `hsla(${matrixHue}, ${matrixSat}%, 54%, ${(0.22 + bass * 0.1).toFixed(2)})`;
+      const tailColorDim = `hsla(${matrixHue}, ${matrixSat}%, 50%, ${(0.1 + bass * 0.05).toFixed(2)})`;
+
+      for (let si = 0; si < this.streams.length; si += streamStep) {
+        const s = this.streams[si];
         const sx = s.x + (camX - midX) * s.depth * 0.42;
         const syHead = s.y + (camY - midY) * s.depth * 0.24;
         const step = s.fontSize + 4;
         if (sx < viewLeft - 40 || sx > viewRight + 40) continue;
         if (syHead < viewTop - 40 || syHead - s.length * step > viewBottom + 40) continue;
 
-        ctx.font = `700 ${s.fontSize}px "JetBrains Mono", monospace`;
+        if (s.fontSize !== lastFontSize) {
+          ctx.font = `700 ${s.fontSize}px "JetBrains Mono", monospace`;
+          lastFontSize = s.fontSize;
+        }
         const pulseHit =
           this.pulseAlpha > 0.02
             ? Math.max(0, 1 - Math.abs(Math.hypot(sx - this.pulseX, syHead - this.pulseY) - this.pulseRadius) / 180) *
               this.pulseAlpha
             : 0;
-        for (let i = 0; i < s.length; i++) {
+        const pulseColor =
+          pulseHit > 0.15
+            ? `hsla(${matrixHue}, ${matrixSat}%, ${Math.round(78 + pulseHit * 20)}%, ${(0.35 + pulseHit * 0.55).toFixed(2)})`
+            : '';
+
+        for (let i = 0; i < s.length; i += glyphStep) {
           const gy = syHead - i * step;
           if (gy < viewTop - 20 || gy > viewBottom + 20) continue;
-          const fade = 1 - i / s.length;
           const ch = MATRIX_GLYPHS[(s.seed + i * 7 + (i === 0 ? tick : Math.floor(tick / 3))) % MATRIX_GLYPHS.length];
-          if (pulseHit > 0.15) {
-            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, ${Math.round(78 + pulseHit * 20)}%, ${(0.35 + pulseHit * 0.55).toFixed(3)})`;
+          if (pulseColor) {
+            ctx.fillStyle = pulseColor;
           } else if (i === 0) {
-            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, ${Math.round(82 + snare * 16)}%, ${(0.44 + kick * 0.24).toFixed(3)})`;
+            ctx.fillStyle = headColor;
           } else {
-            ctx.fillStyle = `hsla(${matrixHue}, ${matrixSat}%, 54%, ${(fade * (0.24 + bass * 0.12)).toFixed(3)})`;
+            ctx.fillStyle = i < s.length * 0.45 ? tailColorMid : tailColorDim;
           }
           ctx.fillText(ch, sx, gy);
         }

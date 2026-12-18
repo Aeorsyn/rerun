@@ -23,6 +23,9 @@ function formatTime(sec: number): string {
 }
 
 function renderPips(container: HTMLElement, active: number, total: number, cls: string): void {
+  const key = `${active}/${total}/${cls}`;
+  if (container.dataset.pipKey === key) return;
+  container.dataset.pipKey = key;
   let html = '';
   for (let i = 0; i < total; i++) {
     html += `<span class="pip ${i < active ? cls : ''}"></span>`;
@@ -151,7 +154,11 @@ const engine = new RerunEngine(canvas, (hud) => {
   if (hud.overclockRatio > 0) buffs.push(`<span class="buff-tag" style="color:#f97316">OC ${Math.ceil(hud.overclockRatio * 10)}s</span>`);
   if (hud.dronesRatio > 0) buffs.push(`<span class="buff-tag" style="color:#ec4899">DRN ${Math.ceil(hud.dronesRatio * 14)}s</span>`);
   if (hud.magnetRatio > 0) buffs.push(`<span class="buff-tag" style="color:#eab308">MAG ${Math.ceil(hud.magnetRatio * 7)}s</span>`);
-  buffRow.innerHTML = buffs.join('');
+  const buffHtml = buffs.join('');
+  if (buffRow.dataset.buffKey !== buffHtml) {
+    buffRow.dataset.buffKey = buffHtml;
+    buffRow.innerHTML = buffHtml;
+  }
 
   if (hud.levelUpBanner) {
     levelBanner.classList.remove('hidden');

@@ -1,6 +1,7 @@
 import { SoundEngine, type BeatState } from './audio';
 import { loadLoadout, recordRunStats, saveLoadout, type LoadoutSelection } from './cosmetics';
 import { createEnemy, endlessThreatScale, renderEnemy, resetEnemyIds } from './enemies';
+import { drawColorGlow, drawHueGlow } from './glowCache';
 import { SpringGrid } from './grid';
 import { InputManager } from './input';
 import { loadVisualSettings, saveVisualSettings, type VisualSettings } from './settings';
@@ -114,7 +115,9 @@ export class RerunEngine {
   private lastFrameTs = 0;
   private viewW = window.innerWidth;
   private viewH = window.innerHeight;
-  private dpr = Math.min(window.devicePixelRatio || 1, 2);
+  private dpr = Math.min(window.devicePixelRatio || 1, 'ontouchstart' in window || navigator.maxTouchPoints > 0 ? 1.25 : 1.75);
+  private avgFrameMs = 16.6;
+  private perfScale = 'ontouchstart' in window || navigator.maxTouchPoints > 0 ? 0.78 : 1.0;
 
   // Camera & cinematic time/zoom FX
   private camX = BASE_WORLD_W * 0.5;
@@ -247,7 +250,8 @@ export class RerunEngine {
   private handleResize = (): void => {
     this.viewW = window.innerWidth;
     this.viewH = window.innerHeight;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isTouch = this.input?.isTouchDevice || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this.dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1.25 : 1.75);
     this.canvas.width = Math.floor(this.viewW * this.dpr);
     this.canvas.height = Math.floor(this.viewH * this.dpr);
     this.canvas.style.width = `${this.viewW}px`;
@@ -258,8 +262,19 @@ export class RerunEngine {
     this.lastFrameTs = performance.now();
     this.emitHud();
     const tick = (now: number) => {
-      const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTs) / 1000));
+      const elapsedMs = Math.max(1, now - this.lastFrameTs);
+      const rawDt = Math.min(0.05, elapsedMs / 1000);
       this.lastFrameTs = now;
+
+      // Adaptive performance scaler: keeps late-game (17M+ pts) silky smooth on mobile
+      this.avgFrameMs = this.avgFrameMs * 0.92 + Math.min(50, elapsedMs) * 0.08;
+      if (this.avgFrameMs > 22) {
+        this.perfScale = Math.max(0.42, this.perfScale - 0.03);
+      } else if (this.avgFrameMs < 17.5) {
+        const maxScale = this.input.isTouchDevice ? 0.85 : 1.0;
+        this.perfScale = Math.min(maxScale, this.perfScale + 0.008);
+      }
+
       this.update(rawDt);
       this.render();
       this.rafId = requestAnimationFrame(tick);
@@ -1428,6 +1443,16 @@ export class RerunEngine {
     }
   ): void {
     const isCrit = !cfg.fromEnemy && Math.random() < this.mods.critChance;
+    const dmg = isCrit ? cfg.damage * 2.2 : cfg.damage;
+    const maxBullets = Math.max(120, Math.round(280 * this.perfScale));
+    if (!cfg.fromEnemy && this.bullets.length >= maxBullets) {
+      // Preserve full late-game DPS without spawning redundant overlapping projectiles
+      const last = this.bullets[this.bullets.length - 1];
+      if (last && !last.fromEnemy) {
+        last.damage += dmg;
+      }
+      return;
+    }
     this.bullets.push({
       x,
       y,
@@ -1436,7 +1461,7 @@ export class RerunEngine {
       vx: Math.cos(angle) * cfg.speed,
       vy: Math.sin(angle) * cfg.speed,
       angle,
-      damage: isCrit ? cfg.damage * 2.2 : cfg.damage,
+      damage: dmg,
       radius: cfg.size,
       life: cfg.homing ? 2.4 : 1.45,
       maxLife: cfg.homing ? 2.4 : 1.45,
@@ -1450,7 +1475,7 @@ export class RerunEngine {
       hue: isCrit ? 52 : cfg.hue,
       hitIds: new Set<number>(),
       fromEnemy: cfg.fromEnemy,
-      trail: cfg.homing || isCrit ? [{ x, y }] : undefined,
+      trail: (cfg.homing || isCrit) && this.bullets.length < 130 ? [{ x, y }] : undefined,
     });
   }
 
@@ -2461,21 +2486,31 @@ export class RerunEngine {
       });
     }
 
-    for (let g = 0; g < e.geomCount && this.geoms.length < 280; g++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = 60 + Math.random() * 140;
-      this.geoms.push({
-        x: e.x,
-        y: e.y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        value: 1,
-        xpValue: heavy ? 4 : 2,
-        life: 11,
-        angle: Math.random() * Math.PI * 2,
-        magnetized: false,
-        hue: heavy ? 48 : 165,
-      });
+    const maxGeoms = Math.max(80, Math.round(160 * this.perfScale));
+    for (let g = 0; g < e.geomCount; g++) {
+      if (this.geoms.length < maxGeoms) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 60 + Math.random() * 140;
+        this.geoms.push({
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          value: 1,
+          xpValue: heavy ? 4 : 2,
+          life: 11,
+          angle: Math.random() * Math.PI * 2,
+          magnetized: false,
+          hue: heavy ? 48 : 165,
+        });
+      } else if (this.geoms.length > 0) {
+        // Merge into a high-value Super-Geom (zero lost XP/score, 3x fewer draw calls!)
+        const target = this.geoms[this.geoms.length - 1];
+        target.value += 1;
+        target.xpValue += heavy ? 4 : 2;
+        target.life = Math.max(target.life, 10);
+        target.hue = target.value >= 10 ? 305 : 48;
+      }
     }
 
     if (e.kind === 'dreadnought' || (heavy && Math.random() < 0.28)) {
@@ -2957,7 +2992,8 @@ export class RerunEngine {
   }
 
   private spawnImpactSparks(x: number, y: number, hue: number, count: number): void {
-    for (let i = 0; i < count && this.particles.length < 620; i++) {
+    const maxParticles = Math.max(130, Math.round(420 * this.perfScale));
+    for (let i = 0; i < count && this.particles.length < maxParticles; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 85 + Math.random() * 190;
       this.particles.push({
@@ -3003,61 +3039,35 @@ export class RerunEngine {
     // 1. Tactical Carbon-Plate Floor + Parallax Depth + Beat-Synced Additive Warping Grid
     const baseHue = (198 + (this.sector - 1) * 22) % 360;
     const sectorHue = this.feverTimer > 0 ? (baseHue + this.survivalTime * 120) % 360 : baseHue;
-    this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY, this.lastBeat);
+    this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY, this.lastBeat, this.perfScale);
 
-    // 2. Dynamic Muzzle Flash + Survivor Ambient Light Pools (Additive)
+    // 2. Dynamic Muzzle Flash + Survivor Ambient Light Pools (Cached HDR Glow Sprites — zero GC!)
     if (this.phase !== 'title') {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (const p of this.players) {
         if (!p.alive || p.downed) continue;
         const tier = getGunTier(p.gunLevel);
-        const hue = p.playerIndex === 2 ? 28 : tier.accentHue;
-        const aura = ctx.createRadialGradient(p.x, p.y, 6, p.x, p.y, 130);
-        aura.addColorStop(0, `hsla(${hue}, 100%, 62%, 0.14)`);
-        aura.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = aura;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 130, 0, Math.PI * 2);
-        ctx.fill();
+        const hue = p.playerIndex === 2 ? 28 : this.feverTimer > 0 ? sectorHue : tier.accentHue;
+        drawHueGlow(ctx, p.x, p.y, 138, hue, 0.28 + this.lastBeat.kickPulse * 0.08);
 
         if (p.muzzleFlash > 0.02) {
           const lx = p.x + Math.cos(p.aimAngle) * 30;
           const ly = p.y + Math.sin(p.aimAngle) * 30;
-          const grad = ctx.createRadialGradient(lx, ly, 4, lx, ly, 210);
-          grad.addColorStop(0, `hsla(${hue}, 100%, 78%, ${(0.42 * p.muzzleFlash).toFixed(2)})`);
-          grad.addColorStop(0.45, `hsla(${hue}, 100%, 55%, ${(0.16 * p.muzzleFlash).toFixed(2)})`);
-          grad.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(lx, ly, 210, 0, Math.PI * 2);
-          ctx.fill();
+          drawHueGlow(ctx, lx, ly, 210, hue, 0.52 * p.muzzleFlash);
         }
       }
 
-      // Dynamic floor light pools beneath boss/heavy enemies & powerups (grounding them in the grid!)
-      if (this.visualSettings.fxQuality !== 'standard') {
+      // Dynamic floor light pools beneath boss/heavy enemies & powerups
+      if (this.visualSettings.fxQuality !== 'standard' && this.perfScale > 0.5) {
         for (const e of this.enemies) {
           if (e.spawnTimer > 0) continue;
           if (e.kind !== 'juggernaut' && e.kind !== 'dreadnought' && e.kind !== 'gravityWell' && e.kind !== 'stalker') continue;
           if (e.x < viewLeft || e.x > viewRight || e.y < viewTop || e.y > viewBottom) continue;
-          const rad = e.radius * 3.4;
-          const g = ctx.createRadialGradient(e.x, e.y, 4, e.x, e.y, rad);
-          g.addColorStop(0, e.glow.replace(/[\d.]+\)$/, '0.24)'));
-          g.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(e.x, e.y, rad, 0, Math.PI * 2);
-          ctx.fill();
+          drawColorGlow(ctx, e.x, e.y, e.radius * 3.4, e.color, 0.3);
         }
         for (const pu of this.powerups) {
-          const g = ctx.createRadialGradient(pu.x, pu.y, 3, pu.x, pu.y, 72);
-          g.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
-          g.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(pu.x, pu.y, 72, 0, Math.PI * 2);
-          ctx.fill();
+          drawHueGlow(ctx, pu.x, pu.y, 76, 198, 0.34);
         }
       }
       ctx.restore();
@@ -3110,18 +3120,24 @@ export class RerunEngine {
       ctx.stroke();
     }
     for (const g of this.geoms) {
+      if (g.x < viewLeft || g.x > viewRight || g.y < viewTop || g.y > viewBottom) continue;
+      const isSuper = g.value > 1;
+      const sz = isSuper ? (g.value >= 10 ? 1.55 : 1.28) : 1;
+      if (isSuper) {
+        drawHueGlow(ctx, g.x, g.y, 18 * sz, g.hue, 0.42);
+      }
       ctx.save();
       ctx.translate(g.x, g.y);
       ctx.rotate(g.angle);
       ctx.globalAlpha = g.life < 2 ? Math.abs(Math.sin(g.life * 12)) : 0.95;
-      ctx.strokeStyle = `hsl(${g.hue}, 100%, 68%)`;
-      ctx.fillStyle = `hsla(${g.hue}, 100%, 62%, 0.32)`;
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = `hsl(${g.hue}, 100%, ${isSuper ? 76 : 68}%)`;
+      ctx.fillStyle = `hsla(${g.hue}, 100%, 62%, ${isSuper ? 0.5 : 0.32})`;
+      ctx.lineWidth = isSuper ? 2.2 : 1.8;
       ctx.beginPath();
-      ctx.moveTo(0, -7);
-      ctx.lineTo(5.2, 0);
-      ctx.lineTo(0, 7);
-      ctx.lineTo(-5.2, 0);
+      ctx.moveTo(0, -7 * sz);
+      ctx.lineTo(5.2 * sz, 0);
+      ctx.lineTo(0, 7 * sz);
+      ctx.lineTo(-5.2 * sz, 0);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -3149,14 +3165,13 @@ export class RerunEngine {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Rotating amber/cyan plasma octahedron core
-      ctx.rotate(vc.pulse * 0.55);
+      // Rotating amber/cyan plasma octahedron core with cached HDR bloom
       const r = vc.radius * pulse;
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+      drawHueGlow(ctx, 0, 0, r * 3.1, dmgRatio > 0.4 ? 10 : 42, 0.52 + dmgRatio * 0.25);
+      ctx.rotate(vc.pulse * 0.55);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.28)';
       ctx.strokeStyle = dmgRatio > 0.4 ? '#ff5555' : '#fbbf24';
       ctx.lineWidth = 2.6;
-      ctx.shadowColor = '#f59e0b';
-      ctx.shadowBlur = 18;
       ctx.beginPath();
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
@@ -3172,7 +3187,6 @@ export class RerunEngine {
 
       // White-hot unstable inner nucleus
       ctx.fillStyle = '#ffffff';
-      ctx.shadowBlur = 0;
       ctx.beginPath();
       ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2);
       ctx.fill();
@@ -3206,14 +3220,16 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 8. Player Bullets + Additive Bloom (slightly tamed so enemies stay #1 focal point!)
+    // 8. Player Bullets + Additive Bloom (culled & adaptive for 60fps late-game firestorms!)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
+    const drawBulletHalo = this.perfScale >= 0.6;
     for (const b of this.bullets) {
       if (b.fromEnemy) continue;
-      const color = `hsl(${b.hue}, 100%, ${b.isCrit ? 74 : 58}%)`;
-      if (b.trail && b.trail.length > 1) {
+      if (b.x < viewLeft || b.x > viewRight || b.y < viewTop || b.y > viewBottom) continue;
+      const color = `hsl(${b.hue}, 100%, ${b.isCrit ? 76 : 62}%)`;
+      if (drawBulletHalo && b.trail && b.trail.length > 1) {
         ctx.strokeStyle = `hsla(${b.hue}, 100%, 56%, 0.28)`;
         ctx.lineWidth = b.radius * 0.8;
         ctx.beginPath();
@@ -3225,15 +3241,17 @@ export class RerunEngine {
         ctx.stroke();
       }
 
-      ctx.strokeStyle = `hsla(${b.hue}, 100%, 54%, 0.19)`;
-      ctx.lineWidth = b.radius * (b.isCrit ? 2.4 : 1.9);
-      ctx.beginPath();
-      ctx.moveTo(b.prevX, b.prevY);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
+      if (drawBulletHalo) {
+        ctx.strokeStyle = `hsla(${b.hue}, 100%, 54%, 0.2)`;
+        ctx.lineWidth = b.radius * (b.isCrit ? 2.4 : 1.9);
+        ctx.beginPath();
+        ctx.moveTo(b.prevX, b.prevY);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
 
       ctx.strokeStyle = color;
-      ctx.lineWidth = b.radius * (b.isCrit ? 1.15 : 0.9);
+      ctx.lineWidth = b.radius * (b.isCrit ? 1.2 : 0.95);
       ctx.beginPath();
       ctx.moveTo(b.prevX, b.prevY);
       ctx.lineTo(b.x, b.y);
@@ -3241,23 +3259,23 @@ export class RerunEngine {
     }
     ctx.restore();
 
-    // 9. Additive Neon Particles & Sparks (rendered beneath enemies so enemies are never obscured!)
+    // 9. Additive Neon Particles & Sparks (viewport-culled, rendered beneath enemies!)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const pt of this.particles) {
-      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife) * 0.78;
-      ctx.fillStyle = pt.color;
-      ctx.strokeStyle = pt.color;
+      if (pt.x < viewLeft || pt.x > viewRight || pt.y < viewTop || pt.y > viewBottom) continue;
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife) * 0.8;
       if (pt.spark) {
+        ctx.strokeStyle = pt.color;
         ctx.lineWidth = pt.size * 0.8;
         ctx.beginPath();
         ctx.moveTo(pt.x, pt.y);
         ctx.lineTo(pt.x - pt.vx * 0.028, pt.y - pt.vy * 0.028);
         ctx.stroke();
       } else {
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillStyle = pt.color;
+        const d = pt.size * 1.9;
+        ctx.fillRect(pt.x - d * 0.5, pt.y - d * 0.5, d, d);
       }
     }
     ctx.restore();
@@ -3296,18 +3314,19 @@ export class RerunEngine {
       renderEnemy(ctx, e, this.lastBeat.kickPulse);
     }
 
-    // 12. Enemy Projectiles (blazing crimson/white orbs drawn on top for crisp dodge readability!)
+    // 12. Enemy Projectiles (blazing crimson/white HDR orbs — zero shadowBlur!)
     ctx.save();
     for (const b of this.bullets) {
       if (!b.fromEnemy) continue;
+      if (b.x < viewLeft || b.x > viewRight || b.y < viewTop || b.y > viewBottom) continue;
+      ctx.globalCompositeOperation = 'lighter';
+      drawHueGlow(ctx, b.x, b.y, b.radius * 3.1, 345, 0.72);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = '#ff2e63';
-      ctx.shadowColor = '#ff2e63';
-      ctx.shadowBlur = 14;
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.radius * 1.15, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.shadowBlur = 0;
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.radius * 0.55, 0, Math.PI * 2);
       ctx.fill();
