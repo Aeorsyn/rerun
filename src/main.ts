@@ -80,6 +80,7 @@ const btnAutoAim = document.getElementById('btn-autoaim')!;
 const btnAutoFire = document.getElementById('btn-autofire')!;
 const btnBgm = document.getElementById('btn-bgm')!;
 const btnMute = document.getElementById('btn-mute')!;
+const hudTrack = document.getElementById('hud-track')!;
 const hudController = document.getElementById('hud-controller')!;
 const titleController = document.getElementById('title-controller')!;
 const perkBarHeader = document.getElementById('perk-bar-header')!;
@@ -159,6 +160,7 @@ const engine = new RerunEngine(canvas, (hud) => {
   btnAutoFire.classList.toggle('active', hud.autoFire);
   btnBgm.textContent = hud.musicEnabled && !hud.muted ? 'BGM: ON' : 'BGM: OFF';
   btnBgm.classList.toggle('active', hud.musicEnabled && !hud.muted);
+  hudTrack.textContent = hud.musicEnabled && !hud.muted ? `♪ ${hud.trackLabel} — ${hud.musicSection}` : '♪ MUSIC MUTED';
   btnMute.textContent = hud.muted ? 'SFX: OFF' : 'SFX: ON';
   btnMute.classList.toggle('active', !hud.muted);
 
@@ -513,6 +515,10 @@ bindHudButton('btn-bgm', () => {
   engine.sound.unlock();
   engine.sound.toggleMusic();
 });
+bindHudButton('btn-next-track', () => {
+  engine.sound.unlock();
+  engine.sound.nextMovement();
+});
 bindHudButton('btn-mute', () => {
   engine.sound.unlock();
   engine.sound.toggleMute();
@@ -631,6 +637,9 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyB') {
     engine.sound.unlock();
     engine.sound.toggleMusic();
+  } else if (e.code === 'KeyN') {
+    engine.sound.unlock();
+    engine.sound.nextMovement();
   }
 });
 

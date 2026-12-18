@@ -143,6 +143,8 @@ export class RerunEngine {
     step: 0,
     justHitKick: false,
     justHitBar: false,
+    trackLabel: 'ACT I • 01 DAWN OF LIGHT',
+    section: 'INTRO',
     spectrum: new Float32Array(16),
   };
   private captureZone: { x: number; y: number; radius: number; progress: number } | null = null;
@@ -725,13 +727,19 @@ export class RerunEngine {
 
     const dt = rawDt * this.timeScale;
 
-    // Advance Lumines-style procedural beat sequencer!
+    // Advance 6-hour combat-reactive symphony conductor!
+    const combatIntensity = Math.min(1, this.enemies.length / 42);
+    const hasBoss = this.enemies.some(
+      (e) => e.hp > 0 && e.spawnTimer <= 0 && (e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell')
+    );
     this.lastBeat = this.sound.updateMusic(
       rawDt,
       this.phase === 'playing',
       this.sector,
       this.players[0]?.gunLevel ?? 1,
-      this.feverTimer > 0
+      this.feverTimer > 0,
+      combatIntensity,
+      hasBoss
     );
     if (this.phase === 'playing' && this.lastBeat.justHitBar) {
       this.grid.applyExplosiveForce(this.camX, this.camY, 46, 440);
@@ -4546,6 +4554,8 @@ export class RerunEngine {
       autoAim: this.input.autoAim,
       muted: this.sound.muted,
       musicEnabled: this.sound.musicEnabled,
+      trackLabel: this.lastBeat.trackLabel,
+      musicSection: this.lastBeat.section,
       controllerKind: this.input.controllerKind,
       pendingPerks: this.pendingPerks,
       perkTimeRatio: this.pendingPerks ? Math.max(0, this.perkTimer / PERK_TIMEOUT_SEC) : 0,

@@ -294,6 +294,8 @@ export interface HudSnapshot {
   autoAim: boolean;
   muted: boolean;
   musicEnabled: boolean;
+  trackLabel: string;
+  musicSection: string;
   controllerKind: 'none' | 'ps5' | 'xbox' | 'generic';
   pendingPerks: PerkDef[] | null;
   perkTimeRatio: number;
