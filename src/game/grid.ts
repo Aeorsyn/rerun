@@ -546,9 +546,21 @@ export class SpringGrid {
       ctx.restore();
     }
 
-    // 5. Beat-Synced Tactical Range Rings + 16-Band Spectrum Visualizer Bars (PSP Lumines/Rez vibe!)
+    // 5. Beat-Synced Tactical Range Rings + Lumines Timeline Scanner + 16-Band Spectrum Visualizer
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+    if (beat) {
+      const scanX = viewLeft + (viewRight - viewLeft) * beat.barProgress;
+      const scanAlpha = (0.08 + kick * 0.1 + snare * 0.06).toFixed(2);
+      ctx.fillStyle = `hsla(${sectorHue}, 100%, 72%, ${(Number(scanAlpha) * 0.35).toFixed(3)})`;
+      ctx.fillRect(scanX - 36, viewTop, 36, viewBottom - viewTop);
+      ctx.strokeStyle = `hsla(${sectorHue}, 100%, 84%, ${scanAlpha})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(scanX, viewTop);
+      ctx.lineTo(scanX, viewBottom);
+      ctx.stroke();
+    }
     ctx.strokeStyle = `hsla(${sectorHue}, 85%, 64%, ${(0.12 + kick * 0.22).toFixed(2)})`;
     ctx.lineWidth = 1.8 + kick * 2.2;
     ctx.beginPath();

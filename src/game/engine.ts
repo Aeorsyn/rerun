@@ -4,6 +4,7 @@ import { createEnemy, endlessThreatScale, renderEnemy, resetEnemyIds } from './e
 import { drawColorGlow, drawHueGlow } from './glowCache';
 import { SpringGrid } from './grid';
 import { InputManager } from './input';
+import { getArcadeMode, type ArcadeModeId } from './modes';
 import { loadVisualSettings, saveVisualSettings, type VisualSettings } from './settings';
 import type {
   ArcBolt,
@@ -103,6 +104,7 @@ export class RerunEngine {
 
   private phase: GamePhase = 'title';
   private coopMode = false;
+  private arcadeMode: ArcadeModeId = 'endless';
   private loadout: LoadoutSelection = loadLoadout();
   private visualSettings: VisualSettings = loadVisualSettings();
 
@@ -136,12 +138,19 @@ export class RerunEngine {
     kickPulse: 0,
     snarePulse: 0,
     bassEnergy: 0,
-    bpm: 126,
+    barProgress: 0,
+    bpm: 128,
     step: 0,
     justHitKick: false,
     justHitBar: false,
     spectrum: new Float32Array(16),
   };
+  private captureZone: { x: number; y: number; radius: number; progress: number } | null = null;
+  private zonesCaptured = 0;
+  private hvtId: number | null = null;
+  private hvtTimer = 0;
+  private bountiesClaimed = 0;
+  private blitzTimer = 120;
   private lastAimScreenX = window.innerWidth * 0.5;
   private lastAimScreenY = window.innerHeight * 0.5;
   private lastUsingStickAim = false;
@@ -241,6 +250,16 @@ export class RerunEngine {
 
   isCoopMode(): boolean {
     return this.coopMode;
+  }
+
+  getArcadeMode(): ArcadeModeId {
+    return this.arcadeMode;
+  }
+
+  setArcadeMode(id: ArcadeModeId): void {
+    this.arcadeMode = id;
+    this.sound.setMode(id);
+    this.emitHud();
   }
 
   private get p1(): Player {
@@ -468,10 +487,34 @@ export class RerunEngine {
     this.feverTimer = 0;
     this.killStreak = 0;
     this.killStreakTimer = 0;
+    this.zonesCaptured = 0;
+    this.captureZone = null;
+    this.hvtId = null;
+    this.hvtTimer = 0;
+    this.bountiesClaimed = 0;
+    this.blitzTimer = 120;
+    this.sound.setMode(this.arcadeMode);
+
+    if (this.arcadeMode === 'overdrive') {
+      for (const p of this.players) {
+        p.gunLevel = 6;
+        p.xp = 0;
+        p.xpToNext = xpRequiredForLevel(6);
+      }
+      this.spawnTimer = 0.25;
+      this.showBanner('OVERDRIVE BLITZ // 2:00', 'GUN LV.06 • 2X FEVER • +1.5S HEAVY KILLS', 1.8);
+    } else if (this.arcadeMode === 'conquest') {
+      this.spawnCaptureZone();
+      this.showBanner('CONQUEST // SOLAR CITADEL', 'HOLD THE BEACON ZONE TO CAPTURE', 1.8);
+    } else if (this.arcadeMode === 'hunter') {
+      this.hvtTimer = 2.5;
+      this.showBanner('HUNTER // NEON TOKYO', 'ELIMINATE MARKED HVT TARGETS', 1.8);
+    }
+
     this.droneFireTimer = 0;
     this.pendingPerks = null;
     this.perkTimer = 0;
-    this.levelUpBanner = null;
+    if (this.arcadeMode === 'endless') this.levelUpBanner = null;
     this.summary = null;
   }
 
@@ -481,6 +524,10 @@ export class RerunEngine {
   private expandArena(newW: number, newH: number, stage: number): void {
     const dx = (newW - this.worldW) * 0.5;
     const dy = (newH - this.worldH) * 0.5;
+    if (this.captureZone) {
+      this.captureZone.x += dx;
+      this.captureZone.y += dy;
+    }
 
     for (const p of this.players) {
       p.x += dx;
@@ -678,12 +725,13 @@ export class RerunEngine {
 
     const dt = rawDt * this.timeScale;
 
-    // Advance procedural beat sequencer (Everyday Shooter / Lumines / Rez style!)
+    // Advance Lumines-style procedural beat sequencer!
     this.lastBeat = this.sound.updateMusic(
       rawDt,
       this.phase === 'playing',
       this.sector,
-      this.players[0]?.gunLevel ?? 1
+      this.players[0]?.gunLevel ?? 1,
+      this.feverTimer > 0
     );
     if (this.phase === 'playing' && this.lastBeat.justHitBar) {
       this.grid.applyExplosiveForce(this.camX, this.camY, 46, 440);
@@ -840,7 +888,8 @@ export class RerunEngine {
       if (this.killStreakTimer <= 0) this.killStreak = 0;
     }
 
-    this.updateWaveDirector(dt);
+    this.updateWaveDirector(dt * (this.arcadeMode === 'overdrive' ? 1.38 : 1));
+    this.updateArcadeObjective(dt);
     this.updateVolatileCores(dt);
     this.updateBullets(dt);
     this.updateEnemies(dt);
@@ -861,6 +910,121 @@ export class RerunEngine {
     }
   }
 
+  private spawnCaptureZone(): void {
+    const margin = 220;
+    let zx = this.worldW * 0.5;
+    let zy = this.worldH * 0.5;
+    for (let i = 0; i < 10; i++) {
+      const tx = margin + Math.random() * Math.max(100, this.worldW - margin * 2);
+      const ty = margin + Math.random() * Math.max(100, this.worldH - margin * 2);
+      const prev = this.captureZone;
+      if (!prev || Math.hypot(tx - prev.x, ty - prev.y) > 420) {
+        zx = tx;
+        zy = ty;
+        break;
+      }
+    }
+    this.captureZone = { x: zx, y: zy, radius: 138, progress: 0 };
+  }
+
+  private spawnHvtTarget(): void {
+    const threat = endlessThreatScale(this.survivalTime + this.bountiesClaimed * 14);
+    const pool: EnemyKind[] = ['stalker', 'lancer', 'juggernaut', 'dreadnought'];
+    const kind = pool[this.bountiesClaimed % pool.length];
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 420;
+    const hx = Math.max(120, Math.min(this.worldW - 120, this.camX + Math.cos(angle) * dist));
+    const hy = Math.max(120, Math.min(this.worldH - 120, this.camY + Math.sin(angle) * dist));
+    const hvt = createEnemy(kind, hx, hy, threat);
+    hvt.hp *= 1.45;
+    hvt.maxHp = hvt.hp;
+    hvt.isHvt = true;
+    hvt.scoreValue *= 3;
+    hvt.geomCount += 6;
+    this.enemies.push(hvt);
+    this.hvtId = hvt.id;
+    this.hvtTimer = Math.max(14, 24 - this.bountiesClaimed * 0.6);
+    this.showBanner(`HVT #${this.bountiesClaimed + 1} SPOTTED`, `${kind.toUpperCase()} — ELIMINATE FOR FEVER!`, 1.15);
+  }
+
+  private updateArcadeObjective(dt: number): void {
+    if (this.arcadeMode === 'conquest' && this.captureZone) {
+      let inside = 0;
+      for (const p of this.players) {
+        if (!p.alive || p.downed) continue;
+        if (Math.hypot(p.x - this.captureZone.x, p.y - this.captureZone.y) <= this.captureZone.radius + p.radius) {
+          inside++;
+        }
+      }
+      if (inside > 0) {
+        this.captureZone.progress = Math.min(1, this.captureZone.progress + dt * (0.18 + (inside - 1) * 0.1));
+        if (this.captureZone.progress >= 1) {
+          const zx = this.captureZone.x;
+          const zy = this.captureZone.y;
+          this.zonesCaptured++;
+          const bonus = 5000 * this.multiplier * (this.feverTimer > 0 ? 2 : 1);
+          this.score += bonus;
+          if (this.score > this.bestScore) this.bestScore = this.score;
+          for (const p of this.players) {
+            if (p.alive && !p.downed) {
+              p.shield = Math.min(p.maxShield, p.shield + 1);
+              p.xp += Math.round(p.xpToNext * 0.35);
+            }
+          }
+          this.addFever(0.5);
+          this.sound.playLevelUp();
+          this.grid.applyExplosiveForce(zx, zy, 420, 480);
+          this.shockwaves.push({
+            x: zx,
+            y: zy,
+            radius: 20,
+            maxRadius: 380,
+            life: 0.5,
+            maxLife: 0.5,
+            color: '#f59e0b',
+            lineWidth: 5,
+            chromatic: true,
+          });
+          // Clear enemies close to captured beacon
+          for (const e of this.enemies) {
+            if (e.spawnTimer > 0 || e.hp <= 0 || e.kind === 'snakeBody') continue;
+            if (Math.hypot(e.x - zx, e.y - zy) < 340) {
+              e.hp -= 160;
+              e.hitFlash = 0.18;
+            }
+          }
+          this.showBanner(`ZONE ${this.zonesCaptured} CAPTURED!`, `+${bonus.toLocaleString()} • +1 SHIELD`, 1.25);
+          this.spawnCaptureZone();
+        }
+      } else {
+        this.captureZone.progress = Math.max(0, this.captureZone.progress - dt * 0.04);
+      }
+    } else if (this.arcadeMode === 'hunter') {
+      const aliveHvt = this.hvtId !== null ? this.enemies.find((e) => e.id === this.hvtId && e.hp > 0) : undefined;
+      if (!aliveHvt) {
+        this.hvtTimer -= dt;
+        if (this.hvtTimer <= 0) {
+          this.spawnHvtTarget();
+        }
+      } else {
+        this.hvtTimer -= dt;
+        if (this.hvtTimer <= 0) {
+          aliveHvt.isHvt = false;
+          this.hvtId = null;
+          this.hvtTimer = 2.0;
+          this.showBanner('TARGET ESCAPED', 'ACQUIRING NEXT HVT...', 1.0);
+        }
+      }
+    } else if (this.arcadeMode === 'overdrive') {
+      this.blitzTimer -= dt;
+      if (this.blitzTimer <= 0) {
+        this.blitzTimer = 0;
+        this.showBanner('BLITZ COMPLETE!', `FINAL SCORE: ${this.score.toLocaleString()}`, 2.0);
+        this.finishRun();
+      }
+    }
+  }
+
   private showBanner(title: string, subtitle: string, duration = 1.25): void {
     this.levelUpBanner = {
       title,
@@ -877,11 +1041,12 @@ export class RerunEngine {
   }
 
   private addFever(amount: number): void {
+    const scaled = this.arcadeMode === 'overdrive' ? amount * 2.0 : amount;
     if (this.feverTimer > 0) {
-      this.feverTimer = Math.min(6.5, this.feverTimer + amount * 1.4);
+      this.feverTimer = Math.min(6.5, this.feverTimer + scaled * 1.4);
       return;
     }
-    this.feverCharge = Math.min(1, this.feverCharge + amount);
+    this.feverCharge = Math.min(1, this.feverCharge + scaled);
     if (this.feverCharge >= 1) {
       this.feverTimer = 6.5;
       this.feverCharge = 1;
@@ -2395,6 +2560,26 @@ export class RerunEngine {
     const bossTier = e.kind === 'dreadnought' || e.kind === 'juggernaut' || e.kind === 'gravityWell';
     this.addFever(bossTier ? 0.18 : heavy ? 0.095 : 0.042);
 
+    if (this.arcadeMode === 'overdrive' && heavy) {
+      this.blitzTimer = Math.min(180, this.blitzTimer + 1.5);
+      this.pushCallout(e.x, e.y - 24, '+1.5s', '#c084fc', 12);
+    }
+
+    if (this.arcadeMode === 'hunter' && e.isHvt) {
+      this.bountiesClaimed++;
+      this.hvtId = null;
+      this.hvtTimer = 2.2;
+      const bounty = 8000 * this.multiplier * feverMult;
+      this.score += bounty;
+      if (this.score > this.bestScore) this.bestScore = this.score;
+      for (const p of this.players) {
+        if (p.alive && !p.downed) p.xp += Math.round(p.xpToNext * 0.55);
+      }
+      this.addFever(1.0);
+      this.sound.playLevelUp();
+      this.showBanner(`BOUNTY #${this.bountiesClaimed} CLAIMED!`, `+${bounty.toLocaleString()} • INSTANT FEVER`, 1.3);
+    }
+
     // Rapid kill-streak tracking (fast-fading top-margin hype callouts!)
     this.killStreak++;
     this.killStreakTimer = 1.9;
@@ -3037,9 +3222,35 @@ export class RerunEngine {
     const viewBottom = this.camY + this.viewH * 0.5 * invZoom + 100;
 
     // 1. Tactical Carbon-Plate Floor + Parallax Depth + Beat-Synced Additive Warping Grid
-    const baseHue = (198 + (this.sector - 1) * 22) % 360;
+    const modeDef = getArcadeMode(this.arcadeMode);
+    const baseHue = (modeDef.baseHue + (this.sector - 1) * 18) % 360;
     const sectorHue = this.feverTimer > 0 ? (baseHue + this.survivalTime * 120) % 360 : baseHue;
     this.grid.render(ctx, viewLeft, viewTop, viewRight, viewBottom, sectorHue, this.camX, this.camY, this.lastBeat, this.perfScale);
+
+    // 1b. CONQUEST Mode Capture Zone Beacon Ring
+    if (this.phase !== 'title' && this.arcadeMode === 'conquest' && this.captureZone) {
+      const cz = this.captureZone;
+      ctx.save();
+      ctx.translate(cz.x, cz.y);
+      ctx.globalCompositeOperation = 'lighter';
+      drawHueGlow(ctx, 0, 0, cz.radius * 1.45, 36, 0.22 + cz.progress * 0.28 + this.lastBeat.kickPulse * 0.1);
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 10]);
+      ctx.lineDashOffset = -this.survivalTime * 42;
+      ctx.beginPath();
+      ctx.arc(0, 0, cz.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (cz.progress > 0.01) {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, cz.radius - 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cz.progress);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // 2. Dynamic Muzzle Flash + Survivor Ambient Light Pools (Cached HDR Glow Sprites — zero GC!)
     if (this.phase !== 'title') {
@@ -3356,6 +3567,27 @@ export class RerunEngine {
     for (const e of this.enemies) {
       if (e.x < viewLeft || e.x > viewRight || e.y < viewTop || e.y > viewBottom) continue;
       renderEnemy(ctx, e, this.lastBeat.kickPulse);
+      if (e.isHvt && e.spawnTimer <= 0) {
+        const rr = e.radius + 16 + Math.sin(this.survivalTime * 10) * 3;
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.rotate(this.survivalTime * 2.2);
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (rr - 4), Math.sin(a) * (rr - 4));
+          ctx.lineTo(Math.cos(a) * (rr + 8), Math.sin(a) * (rr + 8));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     // 12. Enemy Projectiles (blazing crimson/white HDR orbs — zero shadowBlur!)
@@ -3610,6 +3842,38 @@ export class RerunEngine {
     }
 
     if (this.phase === 'playing') {
+      // Off-screen objective directional indicator for Conquest zone / Hunter HVT
+      let objTarget: { x: number; y: number; color: string; label: string } | null = null;
+      if (this.arcadeMode === 'conquest' && this.captureZone) {
+        objTarget = { x: this.captureZone.x, y: this.captureZone.y, color: '#f59e0b', label: 'ZONE' };
+      } else if (this.arcadeMode === 'hunter' && this.hvtId !== null) {
+        const hvt = this.enemies.find((e) => e.id === this.hvtId && e.hp > 0);
+        if (hvt) objTarget = { x: hvt.x, y: hvt.y, color: '#fde047', label: 'HVT' };
+      }
+      if (objTarget) {
+        const sx = (objTarget.x - this.camX) * this.camZoom + this.viewW * 0.5;
+        const sy = (objTarget.y - this.camY) * this.camZoom + this.viewH * 0.5;
+        if (sx < 36 || sx > this.viewW - 36 || sy < 72 || sy > this.viewH - 72) {
+          const ang = Math.atan2(sy - this.viewH * 0.5, sx - this.viewW * 0.5);
+          const padX = this.viewW * 0.5 - 42;
+          const padY = this.viewH * 0.5 - 82;
+          const scale = Math.min(padX / Math.max(1, Math.abs(Math.cos(ang) * 1000)), padY / Math.max(1, Math.abs(Math.sin(ang) * 1000)));
+          const ax = this.viewW * 0.5 + Math.cos(ang) * 1000 * scale;
+          const ay = this.viewH * 0.5 + Math.sin(ang) * 1000 * scale;
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(ang);
+          ctx.fillStyle = objTarget.color;
+          ctx.beginPath();
+          ctx.moveTo(12, 0);
+          ctx.lineTo(-8, -7);
+          ctx.lineTo(-4, 0);
+          ctx.lineTo(-8, 7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
       this.renderRadarMinimap(ctx);
       if (!this.lastUsingStickAim && !this.input.isTouchDevice && !this.input.autoAim) {
         this.renderTacticalReticle(ctx);
@@ -4264,6 +4528,20 @@ export class RerunEngine {
       magnetRatio: Math.min(1, p.magnetSurgeTimer / 7),
       feverRatio: this.feverTimer > 0 ? Math.min(1, this.feverTimer / 6.5) : this.feverCharge,
       feverActive: this.feverTimer > 0,
+      arcadeMode: this.arcadeMode,
+      skinName: getArcadeMode(this.arcadeMode).skinName,
+      objectiveText:
+        this.arcadeMode === 'conquest'
+          ? `ZONES ${this.zonesCaptured} • ${Math.round((this.captureZone?.progress ?? 0) * 100)}%`
+          : this.arcadeMode === 'hunter'
+            ? this.hvtId !== null
+              ? `BOUNTY ${this.bountiesClaimed} • HVT ${Math.ceil(this.hvtTimer)}s`
+              : `BOUNTY ${this.bountiesClaimed} • SCANNING...`
+            : this.arcadeMode === 'overdrive'
+              ? `BLITZ • 2X FEVER`
+              : '',
+      objectiveAccent: getArcadeMode(this.arcadeMode).accent,
+      blitzTimer: this.arcadeMode === 'overdrive' ? this.blitzTimer : null,
       autoFire: this.input.autoFire,
       autoAim: this.input.autoAim,
       muted: this.sound.muted,

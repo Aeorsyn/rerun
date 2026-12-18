@@ -11,6 +11,7 @@ import {
 } from './game/cosmetics';
 import { RerunEngine } from './game/engine';
 import { fetchLeaderboard, loadCallsign, submitScore, type LeaderboardEntry } from './game/leaderboard';
+import { ARCADE_MODES, type ArcadeModeId } from './game/modes';
 import { MATRIX_COLOR_PRESETS, type FxQuality, type MatrixColorMode } from './game/settings';
 import type { RunSummary } from './game/types';
 
@@ -49,6 +50,9 @@ const hudSector = document.getElementById('hud-sector')!;
 const hudThreat = document.getElementById('hud-threat')!;
 const hudTimer = document.getElementById('hud-timer')!;
 const hudKills = document.getElementById('hud-kills')!;
+const hudObjective = document.getElementById('hud-objective')!;
+const modeGrid = document.getElementById('mode-grid')!;
+const modeDesc = document.getElementById('mode-desc')!;
 const hudHp = document.getElementById('hud-hp')!;
 const hudShield = document.getElementById('hud-shield')!;
 const hudBombs = document.getElementById('hud-bombs')!;
@@ -118,9 +122,17 @@ const engine = new RerunEngine(canvas, (hud) => {
   hudMultBar.style.width = `${Math.round(hud.multiplierProgress * 100)}%`;
 
   hudSector.textContent = `SECTOR ${String(hud.sector).padStart(2, '0')}`;
-  hudThreat.textContent = hud.threatLabel;
-  hudTimer.textContent = formatTime(hud.survivalTime);
+  hudThreat.textContent = hud.arcadeMode === 'endless' ? hud.threatLabel : hud.skinName;
+  hudTimer.textContent = formatTime(hud.blitzTimer !== null ? hud.blitzTimer : hud.survivalTime);
+  hudTimer.style.color = hud.blitzTimer !== null && hud.blitzTimer <= 10 ? '#f43f5e' : '';
   hudKills.textContent = hud.kills.toLocaleString();
+  if (hud.objectiveText) {
+    hudObjective.textContent = hud.objectiveText;
+    hudObjective.style.color = hud.objectiveAccent;
+    hudObjective.classList.remove('hidden');
+  } else {
+    hudObjective.classList.add('hidden');
+  }
 
   renderPips(hudHp, hud.hp, hud.maxHp, 'hp-on');
   renderPips(hudShield, hud.shield, hud.maxShield, 'shield-on');
@@ -622,4 +634,27 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+function renderModeGrid(): void {
+  const active = engine.getArcadeMode();
+  modeGrid.innerHTML = ARCADE_MODES.map(
+    (m) => `
+    <button type="button" class="mode-card ${m.id === active ? 'active' : ''}" data-mode="${m.id}" style="--mode-accent:${m.accent}">
+      <div class="mode-tag">${m.tag}</div>
+      <div class="mode-name">${m.name}</div>
+      <div class="mode-skin">${m.skinName}</div>
+    </button>`
+  ).join('');
+  const cur = ARCADE_MODES.find((m) => m.id === active) ?? ARCADE_MODES[0];
+  modeDesc.textContent = cur.desc;
+}
+
+modeGrid.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-mode]');
+  if (!btn?.dataset.mode) return;
+  engine.sound.unlock();
+  engine.setArcadeMode(btn.dataset.mode as ArcadeModeId);
+  renderModeGrid();
+});
+
+renderModeGrid();
 engine.startLoop();

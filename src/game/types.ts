@@ -157,6 +157,7 @@ export interface Enemy {
   gravInfluence?: number;
   gravAngle?: number;
   grazeCooldown?: number;
+  isHvt?: boolean;
   parentId?: number;
   trail?: Vec2[];
 }
@@ -284,6 +285,11 @@ export interface HudSnapshot {
   magnetRatio: number;
   feverRatio: number;
   feverActive: boolean;
+  arcadeMode: 'endless' | 'conquest' | 'hunter' | 'overdrive';
+  skinName: string;
+  objectiveText: string;
+  objectiveAccent: string;
+  blitzTimer: number | null;
   autoFire: boolean;
   autoAim: boolean;
   muted: boolean;
